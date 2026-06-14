@@ -1,0 +1,21 @@
+[package]
+name = "aer-exec-policy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AER policy assessment adapter over Codex execpolicy and shell-command crates."
+
+[lib]
+name = "aer_exec_policy"
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+codex-execpolicy = { workspace = true }
+codex-protocol = { workspace = true }
+codex-shell-command = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+shlex = { workspace = true }

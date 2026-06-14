@@ -1,6 +1,8 @@
 [workspace]
 members = [
     "crates/aer-events",
+    "crates/aer-execution-orchestrator",
+    "crates/aer-exec-policy",
     "crates/aer-work-order",
     "crates/agent-execution-kernel",
     "crates/codex-execpolicy",
@@ -24,6 +26,8 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 aer-events = { path = "crates/aer-events" }
+aer-execution-orchestrator = { path = "crates/aer-execution-orchestrator" }
+aer-exec-policy = { path = "crates/aer-exec-policy" }
 aer-work-order = { path = "crates/aer-work-order" }
 agent-execution-kernel = { path = "crates/agent-execution-kernel" }
 anyhow = "1"

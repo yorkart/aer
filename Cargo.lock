@@ -20,6 +20,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "aer-exec-policy"
+version = "0.0.0"
+dependencies = [
+ "codex-execpolicy",
+ "codex-permission-profile",
+ "codex-shell-command",
+ "serde",
+ "shlex",
+]
+
+[[package]]
+name = "aer-execution-orchestrator"
+version = "0.0.0"
+dependencies = [
+ "aer-exec-policy",
+ "aer-work-order",
+ "codex-execpolicy",
+ "codex-permission-profile",
+ "codex-utils-absolute-path",
+ "serde",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "aer-work-order"
 version = "0.0.0"
 dependencies = [
@@ -35,6 +59,8 @@ name = "agent-execution-kernel"
 version = "0.0.0"
 dependencies = [
  "aer-events",
+ "aer-exec-policy",
+ "aer-execution-orchestrator",
  "aer-work-order",
  "codex-permission-profile",
 ]

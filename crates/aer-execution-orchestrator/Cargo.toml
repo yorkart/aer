@@ -1,0 +1,23 @@
+[package]
+name = "aer-execution-orchestrator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AER execution orchestration over work orders, policy assessment, and runtime adapters."
+
+[lib]
+name = "aer_execution_orchestrator"
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+aer-exec-policy = { workspace = true }
+aer-work-order = { workspace = true }
+codex-execpolicy = { workspace = true }
+codex-protocol = { workspace = true }
+codex-utils-absolute-path = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }

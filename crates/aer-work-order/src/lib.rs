@@ -352,6 +352,30 @@ impl InMemoryWorkOrderStore {
         )
     }
 
+    pub fn deny(&self, id: &WorkOrderId, reason: String) -> Result<WorkOrder, WorkOrderError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        let work_order = Self::set_status_locked(&mut state, id, WorkOrderStatus::Denied)?;
+        Self::push_event_locked(
+            &mut state,
+            id,
+            KernelEventPayload::Denied {
+                reason: reason.clone(),
+            },
+        );
+        Self::push_event_locked(
+            &mut state,
+            id,
+            KernelEventPayload::End {
+                status: WorkOrderStatus::Denied.as_str().to_string(),
+                message: Some(reason),
+            },
+        );
+        Ok(work_order)
+    }
+
     pub fn cancel(
         &self,
         id: &WorkOrderId,
@@ -418,6 +442,7 @@ fn validate_transition(from: WorkOrderStatus, to: WorkOrderStatus) -> Result<(),
         (from, to),
         (WorkOrderStatus::Created, WorkOrderStatus::AwaitingApproval)
             | (WorkOrderStatus::Created, WorkOrderStatus::Running)
+            | (WorkOrderStatus::Created, WorkOrderStatus::Denied)
             | (WorkOrderStatus::Created, WorkOrderStatus::Cancelled)
             | (WorkOrderStatus::Created, WorkOrderStatus::Failed)
             | (WorkOrderStatus::AwaitingApproval, WorkOrderStatus::Approved)
@@ -427,9 +452,11 @@ fn validate_transition(from: WorkOrderStatus, to: WorkOrderStatus) -> Result<(),
                 WorkOrderStatus::Cancelled
             )
             | (WorkOrderStatus::Approved, WorkOrderStatus::Running)
+            | (WorkOrderStatus::Approved, WorkOrderStatus::Denied)
             | (WorkOrderStatus::Approved, WorkOrderStatus::Cancelled)
             | (WorkOrderStatus::Approved, WorkOrderStatus::Failed)
             | (WorkOrderStatus::Running, WorkOrderStatus::Completed)
+            | (WorkOrderStatus::Running, WorkOrderStatus::Denied)
             | (WorkOrderStatus::Running, WorkOrderStatus::Cancelled)
             | (WorkOrderStatus::Running, WorkOrderStatus::Failed)
     );
@@ -547,6 +574,22 @@ mod tests {
                 from: WorkOrderStatus::Created,
                 to: WorkOrderStatus::Completed,
             })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn policy_denial_is_terminal_and_records_end_event() -> Result<(), Box<dyn std::error::Error>> {
+        let store = InMemoryWorkOrderStore::default();
+        let work_order = store.create(request()?, PermissionProfileSnapshot::read_only())?;
+
+        let denied = store.deny(&work_order.id, "blocked by policy".to_string())?;
+        assert_eq!(denied.status, WorkOrderStatus::Denied);
+
+        let events = store.events(&work_order.id)?;
+        assert!(matches!(
+            events.last().map(|event| &event.payload),
+            Some(KernelEventPayload::End { .. })
         ));
         Ok(())
     }

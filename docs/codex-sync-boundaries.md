@@ -83,6 +83,11 @@ PermissionProfileSnapshot {
 
 - `crates/aer-events`: stable execution-kernel event payloads that are not tied
   to any Codex UI/session protocol.
+- `crates/aer-exec-policy`: AER assessment adapter over copied
+  `codex-execpolicy` and `codex-shell-command`, keeping Codex config/session
+  logic out of the kernel API.
+- `crates/aer-execution-orchestrator`: minimal work-order orchestration that
+  routes policy outcomes to denied, awaiting-approval, or runtime execution.
 - `crates/aer-work-order`: immutable request snapshots, status machine, audit events,
   approval records, process records, and terminal results.
 - `crates/agent-execution-kernel`: small facade crate that re-exports the
@@ -90,8 +95,6 @@ PermissionProfileSnapshot {
 
 ## AER-Owned Crates To Add Next
 
-- `aer-execution-orchestrator`: adapter that composes permission profiles,
-  shell parsing, exec policy, sandboxing, network approval, and process runtime.
 - `aer-process-runtime`: adapted from `codex-rs/core/src/unified_exec`, replacing
   Codex session/turn types with work-order context.
 - `aer-protocol`: thin public API exposed to Agent layers.
