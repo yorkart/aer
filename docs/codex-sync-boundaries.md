@@ -95,13 +95,17 @@ PermissionProfileSnapshot {
 - `crates/aer-work-order`: immutable request snapshots, status machine, audit events,
   approval records, process records, and terminal results.
 - `crates/agent-execution-kernel`: small facade crate that re-exports the
-  current AER-owned API and the permission profile surface.
+  current AER-owned API and the permission profile surface. Its `Kernel` type is
+  the agent-facing composition layer for local execution, background/PTY process
+  control, and work-order/event reads. Keep policy, process, and copied Codex
+  implementation details in their own crates; the facade should stay thin.
 
 ## AER-Owned Crates To Add Next
 
 - `aer-process-runtime` richer lifecycle support: continue adapting
   `codex-rs/core/src/unified_exec` concepts for process event streaming,
-  interrupt signals, and background process persistence.
+  interrupt signals, and background process persistence beyond the current
+  `Kernel` facade controls.
 - `aer-protocol`: thin public API exposed to Agent layers.
 
 ## Do Not Copy Into Kernel

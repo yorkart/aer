@@ -5,13 +5,247 @@ pub use aer_process_runtime as process_runtime;
 pub use aer_work_order as work_order;
 pub use codex_protocol as permission_profile;
 
+use aer_events::KernelEvent;
+use aer_events::ProcessId;
+use aer_events::WorkOrderId;
+use aer_exec_policy::ApprovalMode;
+use aer_exec_policy::PolicyAssessment;
+use aer_exec_policy::PolicyAssessmentDecision;
+use aer_exec_policy::PolicyAssessmentRequest;
+use aer_exec_policy::assess_exec_policy;
+use aer_execution_orchestrator::ExecutionOrchestrator;
+use aer_execution_orchestrator::ExecutionOrchestratorError;
+use aer_execution_orchestrator::ExecutionRequest;
+use aer_execution_orchestrator::ExecutionSubmission;
+use aer_process_runtime::LocalProcessManager;
+use aer_process_runtime::LocalProcessRuntime;
+use aer_process_runtime::LocalProcessRuntimeConfig;
+use aer_process_runtime::LocalProcessRuntimeError;
+use aer_process_runtime::ManagedProcessOutput;
+use aer_process_runtime::ManagedProcessSnapshot;
+use aer_process_runtime::SpawnBackgroundOptions;
+use aer_process_runtime::TerminalSize;
+use aer_work_order::CommandRequest;
+use aer_work_order::InMemoryWorkOrderStore;
+use aer_work_order::PermissionProfileSnapshot;
+use aer_work_order::WorkOrder;
+use aer_work_order::WorkOrderError;
+use codex_execpolicy::Policy;
+use codex_protocol::models::SandboxPermissions;
+use thiserror::Error;
+
+#[derive(Debug, Clone)]
+pub struct KernelConfig {
+    pub policy: Policy,
+    pub process: LocalProcessRuntimeConfig,
+}
+
+impl Default for KernelConfig {
+    fn default() -> Self {
+        Self {
+            policy: Policy::empty(),
+            process: LocalProcessRuntimeConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Kernel {
+    store: InMemoryWorkOrderStore,
+    orchestrator: ExecutionOrchestrator<LocalProcessRuntime>,
+    process_manager: LocalProcessManager,
+}
+
+impl Kernel {
+    pub fn new(config: KernelConfig) -> Result<Self, KernelError> {
+        let store = InMemoryWorkOrderStore::default();
+        let runtime = LocalProcessRuntime::new(config.process.clone());
+        let orchestrator = ExecutionOrchestrator::new(store.clone(), config.policy, runtime);
+        let process_manager = LocalProcessManager::new(config.process)?;
+        Ok(Self {
+            store,
+            orchestrator,
+            process_manager,
+        })
+    }
+
+    pub fn default_local() -> Result<Self, KernelError> {
+        Self::new(KernelConfig::default())
+    }
+
+    pub fn store(&self) -> &InMemoryWorkOrderStore {
+        &self.store
+    }
+
+    pub fn exec_command(
+        &self,
+        request: ExecutionRequest,
+    ) -> Result<ExecutionSubmission, KernelError> {
+        Ok(self.orchestrator.submit(request)?)
+    }
+
+    pub fn spawn_process(
+        &self,
+        request: BackgroundSpawnRequest,
+    ) -> Result<BackgroundSpawnSubmission, KernelError> {
+        let work_order = self
+            .store
+            .create(request.command, request.permission_snapshot.clone())?;
+        let assessment = assess_exec_policy(PolicyAssessmentRequest {
+            command: &work_order.request.argv,
+            policy: self.orchestrator.policy(),
+            approval_mode: request.approval_mode,
+            permission_profile: &request.permission_snapshot.effective,
+            sandbox_permissions: request.sandbox_permissions,
+        });
+
+        match assessment.decision {
+            PolicyAssessmentDecision::Forbidden => {
+                let reason = assessment
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "blocked by execution policy".to_string());
+                let work_order = self.store.deny(&work_order.id, reason)?;
+                Ok(BackgroundSpawnSubmission {
+                    work_order,
+                    assessment,
+                    process: None,
+                })
+            }
+            PolicyAssessmentDecision::Prompt => {
+                let reason = assessment
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "approval required by execution policy".to_string());
+                let work_order = self.store.request_approval(&work_order.id, reason)?;
+                Ok(BackgroundSpawnSubmission {
+                    work_order,
+                    assessment,
+                    process: None,
+                })
+            }
+            PolicyAssessmentDecision::Allow => {
+                self.store.start(&work_order.id)?;
+                let process = self.process_manager.spawn_background_with_options(
+                    &work_order.request,
+                    work_order.id.clone(),
+                    request.options,
+                )?;
+                let work_order = self.store.get(&work_order.id)?;
+                Ok(BackgroundSpawnSubmission {
+                    work_order,
+                    assessment,
+                    process: Some(process),
+                })
+            }
+        }
+    }
+
+    pub fn list_work_orders(&self) -> Result<Vec<WorkOrder>, KernelError> {
+        Ok(self.store.list()?)
+    }
+
+    pub fn get_work_order(&self, id: &WorkOrderId) -> Result<WorkOrder, KernelError> {
+        Ok(self.store.get(id)?)
+    }
+
+    pub fn work_order_events(&self, id: &WorkOrderId) -> Result<Vec<KernelEvent>, KernelError> {
+        Ok(self.store.events(id)?)
+    }
+
+    pub fn list_processes(&self) -> Result<Vec<ManagedProcessSnapshot>, KernelError> {
+        Ok(self.process_manager.list()?)
+    }
+
+    pub fn get_process(&self, id: &ProcessId) -> Result<ManagedProcessSnapshot, KernelError> {
+        Ok(self.process_manager.get(id)?)
+    }
+
+    pub fn read_process_output(&self, id: &ProcessId) -> Result<ManagedProcessOutput, KernelError> {
+        Ok(self.process_manager.read_output(id)?)
+    }
+
+    pub fn write_stdin(&self, id: &ProcessId, bytes: Vec<u8>) -> Result<(), KernelError> {
+        Ok(self.process_manager.write_stdin(id, bytes)?)
+    }
+
+    pub fn close_stdin(&self, id: &ProcessId) -> Result<(), KernelError> {
+        Ok(self.process_manager.close_stdin(id)?)
+    }
+
+    pub fn resize(&self, id: &ProcessId, size: TerminalSize) -> Result<(), KernelError> {
+        Ok(self.process_manager.resize(id, size)?)
+    }
+
+    pub fn terminate_process(&self, id: &ProcessId) -> Result<ManagedProcessSnapshot, KernelError> {
+        Ok(self.process_manager.terminate(id)?)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BackgroundSpawnRequest {
+    pub command: CommandRequest,
+    pub permission_snapshot: PermissionProfileSnapshot,
+    pub approval_mode: ApprovalMode,
+    pub sandbox_permissions: SandboxPermissions,
+    pub options: SpawnBackgroundOptions,
+}
+
+impl BackgroundSpawnRequest {
+    pub fn new(command: CommandRequest, permission_snapshot: PermissionProfileSnapshot) -> Self {
+        Self {
+            command,
+            permission_snapshot,
+            approval_mode: ApprovalMode::OnRequest,
+            sandbox_permissions: SandboxPermissions::UseDefault,
+            options: SpawnBackgroundOptions::default(),
+        }
+    }
+
+    pub fn with_options(mut self, options: SpawnBackgroundOptions) -> Self {
+        self.options = options;
+        self
+    }
+
+    pub fn with_approval_mode(mut self, approval_mode: ApprovalMode) -> Self {
+        self.approval_mode = approval_mode;
+        self
+    }
+
+    pub fn with_sandbox_permissions(mut self, sandbox_permissions: SandboxPermissions) -> Self {
+        self.sandbox_permissions = sandbox_permissions;
+        self
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BackgroundSpawnSubmission {
+    pub work_order: WorkOrder,
+    pub assessment: PolicyAssessment,
+    pub process: Option<ManagedProcessSnapshot>,
+}
+
+#[derive(Debug, Error)]
+pub enum KernelError {
+    #[error(transparent)]
+    Execution(#[from] ExecutionOrchestratorError),
+    #[error(transparent)]
+    Process(#[from] LocalProcessRuntimeError),
+    #[error(transparent)]
+    WorkOrder(#[from] WorkOrderError),
+}
+
 pub mod prelude {
     pub use aer_events::ApprovalDecision;
     pub use aer_events::KernelEvent;
+    pub use aer_events::ProcessId;
+    pub use aer_events::WorkOrderId;
     pub use aer_exec_policy::ApprovalMode;
     pub use aer_exec_policy::PolicyAssessment;
     pub use aer_exec_policy::PolicyAssessmentDecision;
     pub use aer_execution_orchestrator::ExecutionOrchestrator;
+    pub use aer_execution_orchestrator::ExecutionRequest;
+    pub use aer_execution_orchestrator::ExecutionSubmission;
     pub use aer_execution_orchestrator::NoopRuntime;
     pub use aer_execution_orchestrator::RuntimeExecution;
     pub use aer_process_runtime::LocalProcessManager;
@@ -28,4 +262,96 @@ pub mod prelude {
     pub use aer_work_order::PermissionProfileSnapshot;
     pub use aer_work_order::WorkOrder;
     pub use aer_work_order::WorkOrderStatus;
+    pub use codex_protocol::models::SandboxPermissions;
+
+    pub use crate::BackgroundSpawnRequest;
+    pub use crate::BackgroundSpawnSubmission;
+    pub use crate::Kernel;
+    pub use crate::KernelConfig;
+    pub use crate::KernelError;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aer_process_runtime::ManagedProcessMode;
+    use aer_work_order::ExecutionMode;
+    use aer_work_order::WorkOrderStatus;
+    use codex_utils_absolute_path::AbsolutePathBuf;
+    use std::time::Duration;
+
+    fn command(argv: &[&str], mode: ExecutionMode) -> Result<CommandRequest, KernelError> {
+        Ok(CommandRequest::new(
+            "session-1",
+            AbsolutePathBuf::try_from(std::env::current_dir().expect("current dir is available"))
+                .expect("current dir is absolute"),
+            argv.iter().map(|part| (*part).to_string()).collect(),
+            mode,
+        ))
+    }
+
+    #[test]
+    fn kernel_exec_command_runs_local_process() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        let submission = kernel.exec_command(ExecutionRequest {
+            command: command(
+                &["/bin/sh", "-c", "printf kernel-facade"],
+                ExecutionMode::NonInteractive,
+            )?,
+            permission_snapshot: PermissionProfileSnapshot::read_only(),
+            approval_mode: ApprovalMode::Never,
+            sandbox_permissions: SandboxPermissions::UseDefault,
+        })?;
+
+        assert_eq!(submission.work_order.status, WorkOrderStatus::Completed);
+        assert_eq!(
+            submission.runtime.as_ref().map(|runtime| runtime.exit_code),
+            Some(0)
+        );
+        assert_eq!(
+            submission
+                .runtime
+                .as_ref()
+                .map(|runtime| runtime.stdout.as_str()),
+            Some("kernel-facade")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn kernel_manages_background_pty_process() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        let submission = kernel.spawn_process(
+            BackgroundSpawnRequest::new(
+                command(&["/bin/sh"], ExecutionMode::Interactive)?,
+                PermissionProfileSnapshot::read_only(),
+            )
+            .with_approval_mode(ApprovalMode::Never)
+            .with_options(SpawnBackgroundOptions {
+                mode: ManagedProcessMode::Pty,
+                terminal_size: TerminalSize { rows: 24, cols: 80 },
+            }),
+        )?;
+        let process = submission.process.expect("process starts");
+
+        kernel.resize(
+            &process.id,
+            TerminalSize {
+                rows: 30,
+                cols: 100,
+            },
+        )?;
+        kernel.write_stdin(&process.id, b"printf pty-facade\\n\nexit\n".to_vec())?;
+
+        let mut output = String::new();
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(50));
+            output = kernel.read_process_output(&process.id)?.stdout;
+            if output.contains("pty-facade") {
+                break;
+            }
+        }
+        assert!(output.contains("pty-facade"), "output was {output:?}");
+        Ok(())
+    }
 }

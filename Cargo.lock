@@ -79,7 +79,10 @@ dependencies = [
  "aer-execution-orchestrator",
  "aer-process-runtime",
  "aer-work-order",
+ "codex-execpolicy",
  "codex-permission-profile",
+ "codex-utils-absolute-path",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
