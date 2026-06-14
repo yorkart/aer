@@ -12,7 +12,10 @@ members = [
     "crates/codex-apply-patch",
     "crates/codex-exec-server",
     "crates/codex-file-system",
+    "crates/codex-install-context",
+    "crates/codex-linux-sandbox",
     "crates/codex-network-proxy",
+    "crates/codex-otel",
     "crates/codex-process-hardening",
     "crates/codex-sandboxing",
     "crates/codex-shell-command",
@@ -21,6 +24,8 @@ members = [
     "crates/codex-utils-path-uri",
     "crates/codex-utils-pty",
     "crates/codex-utils-rustls-provider",
+    "crates/codex-utils-string",
+    "crates/codex-windows-sandbox",
     "crates/permission-profile",
 ]
 resolver = "2"
@@ -48,7 +53,10 @@ codex-apply-patch = { path = "crates/codex-apply-patch" }
 codex-exec-server = { path = "crates/codex-exec-server" }
 codex-execpolicy = { path = "crates/codex-execpolicy" }
 codex-file-system = { path = "crates/codex-file-system" }
+codex-install-context = { path = "crates/codex-install-context" }
+codex-linux-sandbox = { path = "crates/codex-linux-sandbox" }
 codex-network-proxy = { path = "crates/codex-network-proxy" }
+codex-otel = { path = "crates/codex-otel" }
 codex-process-hardening = { path = "crates/codex-process-hardening" }
 codex-protocol = { package = "codex-permission-profile", path = "crates/permission-profile" }
 codex-sandboxing = { path = "crates/codex-sandboxing" }
@@ -58,10 +66,14 @@ codex-utils-home-dir = { path = "crates/codex-utils-home-dir" }
 codex-utils-path-uri = { path = "crates/codex-utils-path-uri" }
 codex-utils-pty = { path = "crates/codex-utils-pty" }
 codex-utils-rustls-provider = { path = "crates/codex-utils-rustls-provider" }
+codex-utils-string = { path = "crates/codex-utils-string" }
+codex-windows-sandbox = { path = "crates/codex-windows-sandbox" }
 chrono = "0.4.43"
 dirs = "6"
 dunce = "1.0.4"
+glob = "0.3"
 globset = "0.4"
+landlock = "0.4.4"
 libc = "0.2.182"
 log = "0.4"
 multimap = "0.10.0"
@@ -82,6 +94,7 @@ serde_json = "1"
 sha2 = "0.10"
 sha1 = "0.10"
 shlex = "1.3.0"
+seccompiler = "0.5.0"
 similar = "2.7.0"
 starlark = { version = "0.14.2", default-features = false }
 strum = "0.27.2"
@@ -91,6 +104,7 @@ thiserror = "2.0.17"
 time = "0.3.47"
 tokio = "1"
 tracing = "0.1.44"
+tracing-appender = "0.2.3"
 tree-sitter = "0.25.10"
 tree-sitter-bash = "0.25"
 ts-rs = "11"

@@ -33,6 +33,22 @@ These crates are copied from upstream with minimal structural changes:
 - `crates/codex-network-proxy`
   - upstream: `network-proxy`
   - purpose: managed proxy, network policy decisions, and blocked request observation
+- `crates/codex-install-context`
+  - upstream: `install-context`
+  - purpose: detecting Codex install/runtime context needed by sandbox helpers
+- `crates/codex-linux-sandbox`
+  - upstream: `linux-sandbox`
+  - purpose: Linux sandbox launch helpers for Landlock/bubblewrap/seccomp paths
+  - note: upstream integration tests that depend on the full Codex core agent
+    stack are intentionally not copied into this crate; source and unit tests
+    remain upstream-shaped.
+- `crates/codex-windows-sandbox`
+  - upstream: `windows-sandbox-rs`
+  - purpose: Windows sandbox setup, helper process, ACL/capability, deny-read,
+    WFP/firewall, and command-runner implementation
+  - note: the manifest is platform-layered so the crate can participate in
+    macOS workspace checks while keeping Windows-only API dependencies behind a
+    Windows target dependency block.
 - `crates/codex-process-hardening`
   - upstream: `process-hardening`
   - purpose: process launch hardening
@@ -47,6 +63,9 @@ These crates are copied from upstream with minimal structural changes:
   - upstream: `utils/home-dir`
 - `crates/codex-utils-rustls-provider`
   - upstream: `utils/rustls-provider`
+- `crates/codex-utils-string`
+  - upstream: `utils/string`
+  - purpose: string helpers referenced by copied sandbox/logging code
 
 Prefer upstream-shaped patches inside these crates. AER-specific behavior should
 usually live in adapter crates instead of being mixed into copied modules.
@@ -55,6 +74,13 @@ usually live in adapter crates instead of being mixed into copied modules.
 copy of upstream `exec-server`. It re-exports `codex-file-system` and provides a
 local `LOCAL_FS` implementation needed by `codex-apply-patch`, avoiding the
 larger remote execution/server dependency surface until AER needs it.
+
+`crates/codex-otel` is currently a narrow compatibility shim, not a full copy of
+upstream `otel`. It preserves the small API surface used by
+`codex-windows-sandbox` for optional WFP setup metrics, but the local provider is
+no-op and `global_statsig_metrics_settings()` returns `None`. If AER later needs
+real telemetry, either copy upstream `otel` as its own crate or replace the shim
+behind the same crate boundary.
 
 ## Permission Profile Crate
 
