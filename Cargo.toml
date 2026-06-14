@@ -1,0 +1,128 @@
+[workspace]
+members = [
+    "crates/codex-execpolicy",
+    "crates/codex-network-proxy",
+    "crates/codex-process-hardening",
+    "crates/codex-sandboxing",
+    "crates/codex-shell-command",
+    "crates/codex-utils-absolute-path",
+    "crates/codex-utils-home-dir",
+    "crates/codex-utils-path-uri",
+    "crates/codex-utils-pty",
+    "crates/codex-utils-rustls-provider",
+    "crates/permission-profile",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+anyhow = "1"
+base64 = "0.22.1"
+clap = "4"
+codex-execpolicy = { path = "crates/codex-execpolicy" }
+codex-network-proxy = { path = "crates/codex-network-proxy" }
+codex-process-hardening = { path = "crates/codex-process-hardening" }
+codex-protocol = { package = "codex-permission-profile", path = "crates/permission-profile" }
+codex-sandboxing = { path = "crates/codex-sandboxing" }
+codex-shell-command = { path = "crates/codex-shell-command" }
+codex-utils-absolute-path = { path = "crates/codex-utils-absolute-path" }
+codex-utils-home-dir = { path = "crates/codex-utils-home-dir" }
+codex-utils-path-uri = { path = "crates/codex-utils-path-uri" }
+codex-utils-pty = { path = "crates/codex-utils-pty" }
+codex-utils-rustls-provider = { path = "crates/codex-utils-rustls-provider" }
+chrono = "0.4.43"
+dirs = "6"
+dunce = "1.0.4"
+globset = "0.4"
+libc = "0.2.182"
+log = "0.4"
+multimap = "0.10.0"
+lazy_static = "1"
+once_cell = "1.20.2"
+portable-pty = "0.9.0"
+pretty_assertions = "1.4.1"
+regex = "1.12.3"
+regex-lite = "0.1.8"
+rustls = { version = "0.23", default-features = false, features = [
+    "ring",
+    "std",
+] }
+rustls-native-certs = "0.8.3"
+schemars = "0.8.22"
+serde = "1"
+serde_json = "1"
+sha2 = "0.10"
+shlex = "1.3.0"
+starlark = { version = "0.14.2", default-features = false }
+strum = "0.27.2"
+strum_macros = "0.28.0"
+tempfile = "3.23.0"
+thiserror = "2.0.17"
+time = "0.3.47"
+tokio = "1"
+tracing = "0.1.44"
+tree-sitter = "0.25.10"
+tree-sitter-bash = "0.25"
+ts-rs = "11"
+url = "2"
+urlencoding = "2.1"
+which = "8"
+
+[workspace.lints]
+rust = {}
+
+[workspace.lints.clippy]
+await_holding_invalid_type = "deny"
+await_holding_lock = "deny"
+expect_used = "deny"
+identity_op = "deny"
+manual_clamp = "deny"
+manual_filter = "deny"
+manual_find = "deny"
+manual_flatten = "deny"
+manual_map = "deny"
+manual_memcpy = "deny"
+manual_non_exhaustive = "deny"
+manual_ok_or = "deny"
+manual_range_contains = "deny"
+manual_retain = "deny"
+manual_strip = "deny"
+manual_try_fold = "deny"
+manual_unwrap_or = "deny"
+needless_borrow = "deny"
+needless_borrowed_reference = "deny"
+needless_collect = "deny"
+needless_late_init = "deny"
+needless_option_as_deref = "deny"
+needless_question_mark = "deny"
+needless_update = "deny"
+redundant_clone = "deny"
+redundant_closure = "deny"
+redundant_closure_for_method_calls = "deny"
+redundant_static_lifetimes = "deny"
+trivially_copy_pass_by_ref = "deny"
+uninlined_format_args = "deny"
+unnecessary_filter_map = "deny"
+unnecessary_lazy_evaluations = "deny"
+unnecessary_sort_by = "deny"
+unnecessary_to_owned = "deny"
+unwrap_used = "deny"
+
+[workspace.metadata.cargo-shear]
+ignored = [
+    "icu_provider",
+]
+
+[profile.dev]
+debug = "limited"
+
+[profile.release]
+lto = "thin"
+debug = "line-tables-only"
+split-debuginfo = "off"
+strip = false
+codegen-units = 4

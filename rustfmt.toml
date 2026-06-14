@@ -1,0 +1,3 @@
+edition = "2024"
+# Codex uses `imports_granularity = "Item"`, but that option is still
+# nightly-only in the stable rustfmt used by this repository's CI harness.

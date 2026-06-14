@@ -1,0 +1,96 @@
+# Codex Sync Boundaries
+
+This repository is organized as a Codex-derived execution kernel. Code that is
+expensive or risky to reimplement should stay in small crates whose shape is
+close to upstream Codex, so future Codex updates can be reviewed with direct
+crate/file diffs.
+
+Upstream source root:
+
+```text
+~/workspace/github.com/openai/codex/codex-rs
+```
+
+## Copied Crates
+
+These crates are copied from upstream with minimal structural changes:
+
+- `crates/codex-shell-command`
+  - upstream: `shell-command`
+  - purpose: conservative shell parsing and safe/dangerous command heuristics
+- `crates/codex-execpolicy`
+  - upstream: `execpolicy`
+  - purpose: prefix policy parsing, decisions, and amendments
+- `crates/codex-sandboxing`
+  - upstream: `sandboxing`
+  - purpose: sandbox selection and platform policy transforms
+- `crates/codex-network-proxy`
+  - upstream: `network-proxy`
+  - purpose: managed proxy, network policy decisions, and blocked request observation
+- `crates/codex-process-hardening`
+  - upstream: `process-hardening`
+  - purpose: process launch hardening
+- `crates/codex-utils-pty`
+  - upstream: `utils/pty`
+  - purpose: cross-platform PTY process spawning, stdin, resize, and termination support
+- `crates/codex-utils-absolute-path`
+  - upstream: `utils/absolute-path`
+- `crates/codex-utils-path-uri`
+  - upstream: `utils/path-uri`
+- `crates/codex-utils-home-dir`
+  - upstream: `utils/home-dir`
+- `crates/codex-utils-rustls-provider`
+  - upstream: `utils/rustls-provider`
+
+Prefer upstream-shaped patches inside these crates. AER-specific behavior should
+usually live in adapter crates instead of being mixed into copied modules.
+
+## Permission Profile Crate
+
+`crates/permission-profile` is intentionally packaged as
+`codex-permission-profile` while exporting the library name `codex_protocol`.
+This keeps upstream imports such as `codex_protocol::models::PermissionProfile`
+working for copied crates, without importing the full upstream `codex-protocol`
+product surface.
+
+Current copied/thin-adapted modules:
+
+- `permissions.rs`: copied from upstream `protocol/src/permissions.rs`
+- `parse_command.rs`: copied from upstream `protocol/src/parse_command.rs`
+- `models.rs`: thin extraction of upstream permission-profile types from
+  `protocol/src/models.rs`
+- `protocol.rs`: thin legacy sandbox compatibility surface used by permissions
+  and sandboxing
+- `config_types.rs`: thin Windows sandbox level compatibility surface
+- `error.rs`: minimal error compatibility surface for sandboxing integration
+
+AER-owned snapshot types should not be added to these upstream-shaped types.
+Use a wrapper in an AER crate, for example:
+
+```text
+PermissionProfileSnapshot {
+  id,
+  extends,
+  profile,
+  workspace_roots,
+  source,
+  created_at,
+  content_hash,
+}
+```
+
+## AER-Owned Crates To Add Next
+
+- `aer-work-order`: immutable request snapshots, status machine, audit events,
+  approval records, process records, and terminal results.
+- `aer-execution-orchestrator`: adapter that composes permission profiles,
+  shell parsing, exec policy, sandboxing, network approval, and process runtime.
+- `aer-process-runtime`: adapted from `codex-rs/core/src/unified_exec`, replacing
+  Codex session/turn types with work-order context.
+- `aer-protocol`: thin public API exposed to Agent layers.
+
+## Do Not Copy Into Kernel
+
+Do not copy Codex TUI, model provider, session/model context, prompt logic,
+plugin marketplace, skills, or backend client crates into the execution kernel.
+Those are Agent/product-layer concerns.
