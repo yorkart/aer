@@ -72,6 +72,7 @@ dependencies = [
  "codex-permission-profile",
  "codex-utils-absolute-path",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

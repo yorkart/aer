@@ -358,6 +358,25 @@ mod tests {
     }
 
     #[test]
+    fn dto_requests_round_trip_through_json() -> Result<(), Box<dyn std::error::Error>> {
+        let exec_request =
+            ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
+        let encoded = serde_json::to_string(&exec_request)?;
+        let decoded: ExecCommandRequest = serde_json::from_str(&encoded)?;
+        assert_eq!(decoded.command.argv, ["/bin/echo", "hello"]);
+
+        let spawn_request =
+            SpawnProcessRequest::new(command(), PermissionProfileSnapshot::read_only());
+        let encoded = serde_json::to_string(&spawn_request)?;
+        let decoded: SpawnProcessRequest = serde_json::from_str(&encoded)?;
+        assert_eq!(
+            decoded.options.terminal_size,
+            ProtocolTerminalSize::default()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn adapter_executes_command_request() -> Result<(), KernelError> {
         let kernel = Kernel::default_local()?;
         let adapter = KernelProtocolAdapter::new(&kernel);
