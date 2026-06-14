@@ -223,6 +223,16 @@ pub struct ListBackgroundTerminalsResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkOrderResponse {
+    pub work_order: WorkOrder,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListWorkOrdersResponse {
+    pub work_orders: Vec<WorkOrder>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkOrderEventsResponse {
     pub events: Vec<KernelEvent>,
 }
@@ -301,6 +311,21 @@ impl<'a> KernelProtocolAdapter<'a> {
     ) -> Result<ListBackgroundTerminalsResponse, KernelError> {
         Ok(ListBackgroundTerminalsResponse {
             terminals: self.kernel.list_background_terminals()?,
+        })
+    }
+
+    pub fn list_work_orders(&self) -> Result<ListWorkOrdersResponse, KernelError> {
+        Ok(ListWorkOrdersResponse {
+            work_orders: self.kernel.list_work_orders()?,
+        })
+    }
+
+    pub fn get_work_order(
+        &self,
+        request: WorkOrderIdRequest,
+    ) -> Result<WorkOrderResponse, KernelError> {
+        Ok(WorkOrderResponse {
+            work_order: self.kernel.get_work_order(&request.work_order_id)?,
         })
     }
 
@@ -504,6 +529,26 @@ mod tests {
                 .map(|runtime| runtime.stdout.as_str()),
             Some("protocol-adapter")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn adapter_lists_and_gets_work_orders() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        let adapter = KernelProtocolAdapter::new(&kernel);
+        let mut request =
+            ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
+        request.approval_mode = ApprovalMode::Never;
+
+        let created = adapter.exec_command(request)?;
+        let listed = adapter.list_work_orders()?;
+        let fetched = adapter.get_work_order(WorkOrderIdRequest {
+            work_order_id: created.work_order.id.clone(),
+        })?;
+
+        assert_eq!(listed.work_orders.len(), 1);
+        assert_eq!(listed.work_orders[0].id, created.work_order.id);
+        assert_eq!(fetched.work_order.id, created.work_order.id);
         Ok(())
     }
 
