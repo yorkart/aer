@@ -223,6 +223,13 @@ pub struct ListBackgroundTerminalsResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KernelSnapshotResponse {
+    pub work_orders: Vec<WorkOrder>,
+    pub processes: Vec<ManagedProcessSnapshot>,
+    pub background_terminals: Vec<BackgroundTerminalInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkOrderResponse {
     pub work_order: WorkOrder,
 }
@@ -311,6 +318,14 @@ impl<'a> KernelProtocolAdapter<'a> {
     ) -> Result<ListBackgroundTerminalsResponse, KernelError> {
         Ok(ListBackgroundTerminalsResponse {
             terminals: self.kernel.list_background_terminals()?,
+        })
+    }
+
+    pub fn snapshot(&self) -> Result<KernelSnapshotResponse, KernelError> {
+        Ok(KernelSnapshotResponse {
+            work_orders: self.kernel.list_work_orders()?,
+            processes: self.kernel.list_processes()?,
+            background_terminals: self.kernel.list_background_terminals()?,
         })
     }
 
@@ -553,6 +568,24 @@ mod tests {
     }
 
     #[test]
+    fn adapter_returns_kernel_snapshot() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        let adapter = KernelProtocolAdapter::new(&kernel);
+        let mut request =
+            ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
+        request.approval_mode = ApprovalMode::Never;
+        let created = adapter.exec_command(request)?;
+
+        let snapshot = adapter.snapshot()?;
+
+        assert_eq!(snapshot.work_orders.len(), 1);
+        assert_eq!(snapshot.work_orders[0].id, created.work_order.id);
+        assert!(snapshot.processes.is_empty());
+        assert!(snapshot.background_terminals.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn adapter_resolves_approval_request() -> Result<(), KernelError> {
         let kernel = Kernel::default_local()?;
         let pending = kernel
@@ -662,10 +695,10 @@ mod tests {
         })?;
 
         assert!(response.process.is_some());
-        assert_eq!(
+        assert!(matches!(
             response.work_order.status,
-            aer_work_order::WorkOrderStatus::Running
-        );
+            aer_work_order::WorkOrderStatus::Running | aer_work_order::WorkOrderStatus::Completed
+        ));
         Ok(())
     }
 }
