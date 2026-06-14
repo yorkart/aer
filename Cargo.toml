@@ -3,6 +3,7 @@ members = [
     "crates/aer-events",
     "crates/aer-execution-orchestrator",
     "crates/aer-exec-policy",
+    "crates/aer-protocol",
     "crates/aer-process-runtime",
     "crates/aer-work-order",
     "crates/agent-execution-kernel",
@@ -29,6 +30,7 @@ license = "Apache-2.0"
 aer-events = { path = "crates/aer-events" }
 aer-execution-orchestrator = { path = "crates/aer-execution-orchestrator" }
 aer-exec-policy = { path = "crates/aer-exec-policy" }
+aer-protocol = { path = "crates/aer-protocol" }
 aer-process-runtime = { path = "crates/aer-process-runtime" }
 aer-work-order = { path = "crates/aer-work-order" }
 agent-execution-kernel = { path = "crates/agent-execution-kernel" }

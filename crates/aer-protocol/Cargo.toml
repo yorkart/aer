@@ -1,0 +1,25 @@
+[package]
+name = "aer-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Serializable public API DTOs for the AER agent execution kernel."
+
+[lib]
+name = "aer_protocol"
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+aer-events = { workspace = true }
+aer-exec-policy = { workspace = true }
+aer-execution-orchestrator = { workspace = true }
+aer-process-runtime = { workspace = true }
+aer-work-order = { workspace = true }
+agent-execution-kernel = { workspace = true }
+codex-protocol = { workspace = true }
+codex-utils-absolute-path = { workspace = true }
+serde = { workspace = true, features = ["derive"] }

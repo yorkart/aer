@@ -60,6 +60,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "aer-protocol"
+version = "0.0.0"
+dependencies = [
+ "aer-events",
+ "aer-exec-policy",
+ "aer-execution-orchestrator",
+ "aer-process-runtime",
+ "aer-work-order",
+ "agent-execution-kernel",
+ "codex-permission-profile",
+ "codex-utils-absolute-path",
+ "serde",
+]
+
+[[package]]
 name = "aer-work-order"
 version = "0.0.0"
 dependencies = [
