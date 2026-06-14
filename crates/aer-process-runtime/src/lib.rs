@@ -14,6 +14,7 @@ use aer_work_order::WorkOrder;
 use aer_work_order::WorkOrderId;
 use codex_utils_pty::DEFAULT_OUTPUT_BYTES_CAP;
 use codex_utils_pty::ProcessHandle;
+pub use codex_utils_pty::ProcessSignal;
 use codex_utils_pty::SpawnedProcess;
 pub use codex_utils_pty::TerminalSize;
 use codex_utils_pty::spawn_pipe_process;
@@ -397,6 +398,51 @@ impl LocalProcessManager {
         }
         Ok(snapshot)
     }
+
+    pub fn interrupt(
+        &self,
+        process_id: &ProcessId,
+    ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
+        let (snapshot, event) = {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| LocalProcessRuntimeError::ProcessStorePoisoned)?;
+            let record = guard
+                .processes
+                .get(&process_id.0)
+                .ok_or_else(|| LocalProcessRuntimeError::UnknownProcess(process_id.0.clone()))?;
+            if record.status != ManagedProcessStatus::Running {
+                return Err(LocalProcessRuntimeError::ProcessNotRunning(
+                    process_id.0.clone(),
+                ));
+            }
+            record
+                .handle
+                .signal(ProcessSignal::Interrupt)
+                .map_err(|source| LocalProcessRuntimeError::Signal {
+                    process_id: process_id.0.clone(),
+                    signal: "interrupt",
+                    message: source.to_string(),
+                })?;
+            let snapshot = record.snapshot();
+            let event = self.event_sink.as_ref().map(|sink| {
+                let event = ManagedProcessEvent {
+                    process_id: snapshot.id.clone(),
+                    work_order_id: snapshot.work_order_id.clone(),
+                    payload: ManagedProcessEventPayload::ProcessState {
+                        state: "interrupted".to_string(),
+                    },
+                };
+                (Arc::clone(sink), event)
+            });
+            (snapshot, event)
+        };
+        if let Some((sink, event)) = event {
+            sink(event);
+        }
+        Ok(snapshot)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -561,6 +607,12 @@ pub enum LocalProcessRuntimeError {
     NotPty(String),
     #[error("failed to resize process {process_id}: {message}")]
     Resize { process_id: String, message: String },
+    #[error("failed to send {signal} signal to process {process_id}: {message}")]
+    Signal {
+        process_id: String,
+        signal: &'static str,
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -974,6 +1026,26 @@ mod tests {
             .err();
         assert!(matches!(err, Some(LocalProcessRuntimeError::NotPty(_))));
         manager.terminate(&snapshot.id)?;
+        Ok(())
+    }
+
+    #[test]
+    fn manager_interrupts_background_process() -> Result<(), Box<dyn std::error::Error>> {
+        let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
+        let snapshot = manager.spawn_background(
+            &command(&["/bin/sh", "-c", "while true; do sleep 1; done"])?,
+            WorkOrderId("wo-test".to_string()),
+        )?;
+
+        let interrupted = manager.interrupt(&snapshot.id)?;
+        assert_eq!(interrupted.status, ManagedProcessStatus::Running);
+        wait_until(|| {
+            manager
+                .get(&snapshot.id)
+                .is_ok_and(|snapshot| snapshot.status == ManagedProcessStatus::Exited)
+        });
+        let snapshot = manager.get(&snapshot.id)?;
+        assert_ne!(snapshot.exit_code, Some(0));
         Ok(())
     }
 

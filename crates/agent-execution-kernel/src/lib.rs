@@ -186,6 +186,10 @@ impl Kernel {
         Ok(self.process_manager.resize(id, size)?)
     }
 
+    pub fn interrupt_process(&self, id: &ProcessId) -> Result<ManagedProcessSnapshot, KernelError> {
+        Ok(self.process_manager.interrupt(id)?)
+    }
+
     pub fn terminate_process(&self, id: &ProcessId) -> Result<ManagedProcessSnapshot, KernelError> {
         let snapshot = self.process_manager.terminate(id)?;
         let _ = self.store.cancel(
@@ -287,6 +291,7 @@ pub mod prelude {
     pub use aer_process_runtime::ManagedProcessOutput;
     pub use aer_process_runtime::ManagedProcessSnapshot;
     pub use aer_process_runtime::ManagedProcessStatus;
+    pub use aer_process_runtime::ProcessSignal;
     pub use aer_process_runtime::SpawnBackgroundOptions;
     pub use aer_process_runtime::TerminalSize;
     pub use aer_work_order::CommandRequest;
@@ -423,6 +428,50 @@ mod tests {
                 &event.payload,
                 KernelEventPayload::OutputDelta { text, .. }
                     if text.contains("event-facade")
+            )
+        }));
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn kernel_interrupts_background_process() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        let submission = kernel.spawn_process(
+            BackgroundSpawnRequest::new(
+                command(
+                    &["/bin/sh", "-c", "while true; do sleep 1; done"],
+                    ExecutionMode::NonInteractive,
+                )?,
+                PermissionProfileSnapshot::read_only(),
+            )
+            .with_approval_mode(ApprovalMode::Never),
+        )?;
+        let process = submission.process.expect("process starts");
+        let work_order_id = submission.work_order.id;
+
+        kernel.interrupt_process(&process.id)?;
+
+        let mut events = Vec::new();
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(50));
+            events = kernel.work_order_events(&work_order_id)?;
+            if events
+                .iter()
+                .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
+            {
+                break;
+            }
+        }
+
+        assert!(events.iter().any(|event| {
+            matches!(
+                &event.payload,
+                KernelEventPayload::ProcessState { state, .. } if state == "interrupted"
             )
         }));
         assert!(
