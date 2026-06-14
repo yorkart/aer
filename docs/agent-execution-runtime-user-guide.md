@@ -143,6 +143,17 @@ let runtime = AgentExecutionRuntime::default_local()?;
 let adapter = RuntimeProtocolAdapter::new(&runtime);
 ```
 
+如果直接使用 `agent-execution-runtime`，推荐优先使用 handle facade。它会把 `ExecutionId` 和 `ProcessId` 封装在对象里，普通接入方不需要手动拼接各种 id request。
+
+```rust
+let command = runtime.exec_command_handle(request)?;
+let status = command.handle().status()?;
+
+let spawned = runtime.spawn_process_handle(request)?;
+let process = spawned.process.expect("process was spawned");
+let output = process.read_output()?;
+```
+
 ## 执行命令
 
 使用 `exec_command` 执行一次性命令。它适合短生命周期、调用方希望立即拿到 `stdout`、`stderr` 和退出码的场景。
@@ -178,6 +189,8 @@ let response = adapter.exec_command(request)?;
 - `assessment`: 策略评估结果。
 - `runtime`: 实际执行结果。若请求进入审批等待，则为 `None`。
 
+runtime facade 也提供 `exec_command_handle`，返回 `CommandExecution`。它包含原始 execution、策略评估、命令结果，以及可继续查询状态和事件的 `ExecutionHandle`。
+
 ## 启动受管进程
 
 使用 `spawn_process` 启动受管进程。它适合需要跨多次 tool call 继续交互的命令，例如 REPL、长时间运行服务、交互式 shell 或需要写 stdin 的程序。
@@ -203,6 +216,8 @@ request.options = ProcessSpawnOptions {
 let response = adapter.spawn_process(request)?;
 let process = response.process.expect("process was spawned");
 ```
+
+runtime facade 也提供 `spawn_process_handle`，返回 `ManagedProcessExecution`。如果进程已启动，`process` 字段会是 `ManagedProcessHandle`，可直接读写输出、终止进程或回到对应 execution。
 
 ### Pipe 模式
 
@@ -240,10 +255,20 @@ let output = adapter.read_process_output(ProcessIdRequest {
 4. Agent 调用 `resolve_approval`。
 5. 如果批准，Agent 调用 `run_approved_command` 或 `run_approved_process`。
 
+使用 handle facade 时，可以直接在 `ExecutionHandle` 上批准或拒绝：
+
+```rust
+let handle = pending.handle();
+handle.approve(Some("approved by user".to_string()))?;
+let completed = runtime.run_approved_command_handle(&handle)?;
+```
+
+如果使用 protocol adapter，或需要在进程、线程、RPC 边界上传输请求，再使用 DTO：
+
 ```rust
 use aer_protocol::ApprovalDecision;
-use aer_protocol::ResolveApprovalRequest;
 use aer_protocol::ExecutionIdRequest;
+use aer_protocol::ResolveApprovalRequest;
 
 adapter.resolve_approval(ResolveApprovalRequest {
     execution_id: pending.execution.id.clone(),
@@ -327,6 +352,13 @@ AER 提供多种查询接口，方便 agent 或上层系统做 UI 展示、日�
 - `processes`
 - `terminals`
 
+如果使用 runtime facade，常用对象是：
+
+- `ExecutionHandle`: 查询 execution 状态、事件、审批记录和进程审计记录。
+- `CommandExecution`: `exec_command_handle` 的返回对象，包含命令结果和 execution handle。
+- `ManagedProcessHandle`: 读写受管进程、resize、interrupt、terminate，并能回到对应 execution。
+- `ManagedProcessExecution`: `spawn_process_handle` 的返回对象，包含 execution handle 和可选进程 handle。
+
 ## 错误处理
 
 常见错误类型会通过 `RuntimeError` 返回。接入时建议至少区分以下情况：
@@ -353,9 +385,9 @@ AER 复用了 Codex 的执行和 sandbox 相关实现。平台能力会随底层
 ### 最小接入
 
 1. 初始化 `AgentExecutionRuntime`。
-2. 创建 `RuntimeProtocolAdapter`。
-3. 将模型工具调用转成 `ExecCommandRequest`。
-4. 返回 `ExecCommandResponse` 给 agent。
+2. 如果需要稳定 DTO 或跨边界序列化，创建 `RuntimeProtocolAdapter`。
+3. 如果直接嵌入 runtime，优先使用 `exec_command_handle` / `spawn_process_handle`。
+4. 将命令结果或进程 handle 转成 agent tool result。
 
 ### 带审批接入
 
@@ -395,6 +427,10 @@ AER 复用了 Codex 的执行和 sandbox 相关实现。平台能力会随底层
 ### 可以恢复 execution 状态吗？
 
 可以通过 `execution_store_snapshot` 导出，再用 `replace_execution_store_snapshot` 恢复。进程本身是本地运行资源，恢复 store snapshot 不等价于恢复已退出或已丢失的 OS 进程。
+
+### 用户需要直接保存 `ExecutionId` 吗？
+
+通常不需要。直接嵌入 runtime 时，优先保存 `ExecutionHandle` 或由上层 session 管理自己的引用关系。`ExecutionId` 仍然是稳定关联键，适合高级审计、序列化 DTO、snapshot 和跨进程恢复场景。
 
 ### mock agent harness 的作用是什么？
 

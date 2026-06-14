@@ -71,7 +71,7 @@ impl InMemoryExecutionStore {
                 )));
             }
 
-            if let Some(sequence) = parse_prefixed_u64(&key, "wo-") {
+            if let Some(sequence) = parse_prefixed_u64(&key, "exec-") {
                 next_execution = next_execution.max(sequence);
             }
             next_event = next_event.max(

@@ -19,7 +19,7 @@ fn manager_spawns_and_lists_managed_process() -> Result<(), Box<dyn std::error::
     let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
     let snapshot = manager.spawn_managed(
         &command(&["/bin/echo", "hello"])?,
-        ExecutionId("wo-test".to_string()),
+        ExecutionId("exec-test".to_string()),
     )?;
 
     assert_eq!(snapshot.status, ManagedProcessStatus::Running);
@@ -51,7 +51,7 @@ fn manager_emits_managed_process_events() -> Result<(), Box<dyn std::error::Erro
     )?;
     let snapshot = manager.spawn_managed(
         &command(&["/bin/echo", "evented"])?,
-        ExecutionId("wo-test".to_string()),
+        ExecutionId("exec-test".to_string()),
     )?;
 
     wait_until(|| {
@@ -79,8 +79,10 @@ fn manager_emits_managed_process_events() -> Result<(), Box<dyn std::error::Erro
 #[test]
 fn manager_writes_stdin_to_managed_process() -> Result<(), Box<dyn std::error::Error>> {
     let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
-    let snapshot =
-        manager.spawn_managed(&command(&["/bin/cat"])?, ExecutionId("wo-test".to_string()))?;
+    let snapshot = manager.spawn_managed(
+        &command(&["/bin/cat"])?,
+        ExecutionId("exec-test".to_string()),
+    )?;
 
     manager.write_stdin(&snapshot.id, b"hello\n".to_vec())?;
     manager.close_stdin(&snapshot.id)?;
@@ -105,7 +107,7 @@ fn manager_terminates_managed_process() -> Result<(), Box<dyn std::error::Error>
     let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
     let snapshot = manager.spawn_managed(
         &command(&["/bin/sh", "-c", "sleep 5"])?,
-        ExecutionId("wo-test".to_string()),
+        ExecutionId("exec-test".to_string()),
     )?;
 
     let terminated = manager.terminate(&snapshot.id)?;
@@ -118,7 +120,7 @@ fn manager_spawns_pty_process_and_resizes() -> Result<(), Box<dyn std::error::Er
     let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
     let snapshot = manager.spawn_managed_with_options(
         &command(&["/bin/sh"])?,
-        ExecutionId("wo-test".to_string()),
+        ExecutionId("exec-test".to_string()),
         ManagedProcessOptions {
             mode: ManagedProcessMode::Pty,
             terminal_size: TerminalSize { rows: 12, cols: 40 },
@@ -142,8 +144,10 @@ fn manager_spawns_pty_process_and_resizes() -> Result<(), Box<dyn std::error::Er
 #[test]
 fn manager_rejects_resize_for_pipe_process() -> Result<(), Box<dyn std::error::Error>> {
     let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
-    let snapshot =
-        manager.spawn_managed(&command(&["/bin/cat"])?, ExecutionId("wo-test".to_string()))?;
+    let snapshot = manager.spawn_managed(
+        &command(&["/bin/cat"])?,
+        ExecutionId("exec-test".to_string()),
+    )?;
 
     let err = manager
         .resize(&snapshot.id, TerminalSize { rows: 20, cols: 80 })
@@ -158,7 +162,7 @@ fn manager_interrupts_managed_process() -> Result<(), Box<dyn std::error::Error>
     let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
     let snapshot = manager.spawn_managed(
         &command(&["/bin/sh", "-c", "while true; do sleep 1; done"])?,
-        ExecutionId("wo-test".to_string()),
+        ExecutionId("exec-test".to_string()),
     )?;
 
     let interrupted = manager.interrupt(&snapshot.id)?;

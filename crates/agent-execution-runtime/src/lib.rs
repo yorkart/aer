@@ -21,6 +21,7 @@ use aer_execution::ApprovalRecord;
 use aer_execution::CommandRequest;
 use aer_execution::Execution;
 use aer_execution::ExecutionError;
+use aer_execution::ExecutionStatus;
 use aer_execution::ExecutionStoreSnapshot;
 use aer_execution::InMemoryExecutionStore;
 use aer_execution::PermissionProfileSnapshot;
@@ -113,6 +114,22 @@ impl AgentExecutionRuntime {
         id: &ExecutionId,
     ) -> Result<ExecutionSubmission, RuntimeError> {
         Ok(self.orchestrator.run_approved(id)?)
+    }
+
+    pub fn exec_command_handle(
+        &self,
+        request: ExecutionRequest,
+    ) -> Result<CommandExecution<'_>, RuntimeError> {
+        let submission = self.exec_command(request)?;
+        Ok(CommandExecution::new(self, submission))
+    }
+
+    pub fn run_approved_command_handle(
+        &self,
+        handle: &ExecutionHandle<'_>,
+    ) -> Result<CommandExecution<'_>, RuntimeError> {
+        let submission = self.run_approved_command(handle.id())?;
+        Ok(CommandExecution::new(self, submission))
     }
 
     pub fn spawn_process(
@@ -219,12 +236,33 @@ impl AgentExecutionRuntime {
         })
     }
 
+    pub fn spawn_process_handle(
+        &self,
+        request: ManagedSpawnRequest,
+    ) -> Result<ManagedProcessExecution<'_>, RuntimeError> {
+        let submission = self.spawn_process(request)?;
+        Ok(ManagedProcessExecution::new(self, submission))
+    }
+
+    pub fn run_approved_process_handle(
+        &self,
+        handle: &ExecutionHandle<'_>,
+        options: ManagedProcessOptions,
+    ) -> Result<ManagedProcessExecution<'_>, RuntimeError> {
+        let submission = self.run_approved_process(handle.id(), options)?;
+        Ok(ManagedProcessExecution::new(self, submission))
+    }
+
     pub fn list_executions(&self) -> Result<Vec<Execution>, RuntimeError> {
         Ok(self.store.list()?)
     }
 
     pub fn get_execution(&self, id: &ExecutionId) -> Result<Execution, RuntimeError> {
         Ok(self.store.get(id)?)
+    }
+
+    pub fn execution_handle(&self, id: ExecutionId) -> ExecutionHandle<'_> {
+        ExecutionHandle { runtime: self, id }
     }
 
     pub fn execution_events(&self, id: &ExecutionId) -> Result<Vec<RuntimeEvent>, RuntimeError> {
@@ -284,6 +322,14 @@ impl AgentExecutionRuntime {
         Ok(self.process_manager.get(id)?)
     }
 
+    pub fn process_handle(&self, snapshot: &ManagedProcessSnapshot) -> ManagedProcessHandle<'_> {
+        ManagedProcessHandle {
+            runtime: self,
+            id: snapshot.id.clone(),
+            execution_id: snapshot.execution_id.clone(),
+        }
+    }
+
     pub fn read_process_output(
         &self,
         id: &ProcessId,
@@ -320,6 +366,153 @@ impl AgentExecutionRuntime {
             Some("process terminated".to_string()),
         );
         Ok(snapshot)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ExecutionHandle<'a> {
+    runtime: &'a AgentExecutionRuntime,
+    id: ExecutionId,
+}
+
+impl<'a> ExecutionHandle<'a> {
+    pub fn id(&self) -> &ExecutionId {
+        &self.id
+    }
+
+    pub fn get(&self) -> Result<Execution, RuntimeError> {
+        self.runtime.get_execution(&self.id)
+    }
+
+    pub fn status(&self) -> Result<ExecutionStatus, RuntimeError> {
+        Ok(self.get()?.status)
+    }
+
+    pub fn events(&self) -> Result<Vec<RuntimeEvent>, RuntimeError> {
+        self.runtime.execution_events(&self.id)
+    }
+
+    pub fn approval_records(&self) -> Result<Vec<ApprovalRecord>, RuntimeError> {
+        self.runtime.approval_records(&self.id)
+    }
+
+    pub fn process_records(&self) -> Result<Vec<ProcessAuditRecord>, RuntimeError> {
+        self.runtime.execution_process_records(&self.id)
+    }
+
+    pub fn approve(&self, reason: Option<String>) -> Result<Execution, RuntimeError> {
+        self.runtime
+            .resolve_approval(&self.id, ApprovalDecision::Approved, reason)
+    }
+
+    pub fn deny(&self, reason: Option<String>) -> Result<Execution, RuntimeError> {
+        self.runtime
+            .resolve_approval(&self.id, ApprovalDecision::Denied, reason)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CommandExecution<'a> {
+    pub execution: Execution,
+    pub assessment: PolicyAssessment,
+    pub runtime: Option<aer_execution_orchestrator::RuntimeExecution>,
+    handle: ExecutionHandle<'a>,
+}
+
+impl<'a> CommandExecution<'a> {
+    fn new(runtime: &'a AgentExecutionRuntime, submission: ExecutionSubmission) -> Self {
+        let handle = runtime.execution_handle(submission.execution.id.clone());
+        Self {
+            execution: submission.execution,
+            assessment: submission.assessment,
+            runtime: submission.runtime,
+            handle,
+        }
+    }
+
+    pub fn handle(&self) -> ExecutionHandle<'a> {
+        self.handle.clone()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ManagedProcessExecution<'a> {
+    pub execution: Execution,
+    pub assessment: PolicyAssessment,
+    pub process: Option<ManagedProcessHandle<'a>>,
+    handle: ExecutionHandle<'a>,
+}
+
+impl<'a> ManagedProcessExecution<'a> {
+    fn new(runtime: &'a AgentExecutionRuntime, submission: ManagedSpawnSubmission) -> Self {
+        let handle = runtime.execution_handle(submission.execution.id.clone());
+        let process = submission
+            .process
+            .as_ref()
+            .map(|snapshot| runtime.process_handle(snapshot));
+        Self {
+            execution: submission.execution,
+            assessment: submission.assessment,
+            process,
+            handle,
+        }
+    }
+
+    pub fn handle(&self) -> ExecutionHandle<'a> {
+        self.handle.clone()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ManagedProcessHandle<'a> {
+    runtime: &'a AgentExecutionRuntime,
+    id: ProcessId,
+    execution_id: ExecutionId,
+}
+
+impl<'a> ManagedProcessHandle<'a> {
+    pub fn id(&self) -> &ProcessId {
+        &self.id
+    }
+
+    pub fn execution_id(&self) -> &ExecutionId {
+        &self.execution_id
+    }
+
+    pub fn execution(&self) -> ExecutionHandle<'a> {
+        self.runtime.execution_handle(self.execution_id.clone())
+    }
+
+    pub fn snapshot(&self) -> Result<ManagedProcessSnapshot, RuntimeError> {
+        self.runtime.get_process(&self.id)
+    }
+
+    pub fn status(&self) -> Result<ManagedProcessStatus, RuntimeError> {
+        Ok(self.snapshot()?.status)
+    }
+
+    pub fn read_output(&self) -> Result<ManagedProcessOutput, RuntimeError> {
+        self.runtime.read_process_output(&self.id)
+    }
+
+    pub fn write_stdin(&self, bytes: Vec<u8>) -> Result<(), RuntimeError> {
+        self.runtime.write_stdin(&self.id, bytes)
+    }
+
+    pub fn close_stdin(&self) -> Result<(), RuntimeError> {
+        self.runtime.close_stdin(&self.id)
+    }
+
+    pub fn resize(&self, size: TerminalSize) -> Result<(), RuntimeError> {
+        self.runtime.resize(&self.id, size)
+    }
+
+    pub fn interrupt(&self) -> Result<ManagedProcessSnapshot, RuntimeError> {
+        self.runtime.interrupt_process(&self.id)
+    }
+
+    pub fn terminate(&self) -> Result<ManagedProcessSnapshot, RuntimeError> {
+        self.runtime.terminate_process(&self.id)
     }
 }
 
@@ -452,6 +645,10 @@ pub mod prelude {
     pub use codex_protocol::models::SandboxPermissions;
 
     pub use crate::AgentExecutionRuntime;
+    pub use crate::CommandExecution;
+    pub use crate::ExecutionHandle;
+    pub use crate::ManagedProcessExecution;
+    pub use crate::ManagedProcessHandle;
     pub use crate::ManagedSpawnRequest;
     pub use crate::ManagedSpawnSubmission;
     pub use crate::RuntimeConfig;
@@ -505,6 +702,72 @@ mod tests {
                 .map(|runtime| runtime.stdout.as_str()),
             Some("runtime-facade")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn command_execution_handle_reads_status_and_events() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let command = runtime.exec_command_handle(ExecutionRequest {
+            command: command(
+                &["/bin/sh", "-c", "printf handle-command"],
+                ExecutionMode::NonInteractive,
+            )?,
+            permission_snapshot: PermissionProfileSnapshot::read_only(),
+            approval_mode: ApprovalMode::Never,
+            sandbox_permissions: SandboxPermissions::UseDefault,
+        })?;
+        let handle = command.handle();
+
+        assert_eq!(handle.id(), &command.execution.id);
+        assert_eq!(handle.status()?, ExecutionStatus::Completed);
+        assert_eq!(
+            command
+                .runtime
+                .as_ref()
+                .map(|runtime| runtime.stdout.as_str()),
+            Some("handle-command")
+        );
+        assert!(
+            handle
+                .events()?
+                .iter()
+                .any(|event| matches!(event.payload, RuntimeEventPayload::End { .. }))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn managed_process_handle_reads_output_and_execution_records() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let spawned = runtime.spawn_process_handle(
+            ManagedSpawnRequest::new(
+                command(&["/bin/cat"], ExecutionMode::NonInteractive)?,
+                PermissionProfileSnapshot::read_only(),
+            )
+            .with_approval_mode(ApprovalMode::Never),
+        )?;
+        let process = spawned
+            .process
+            .clone()
+            .expect("process handle is available");
+
+        process.write_stdin(b"handle-process\n".to_vec())?;
+        process.close_stdin()?;
+
+        let mut output = String::new();
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(50));
+            output = process.read_output()?.stdout;
+            if output.contains("handle-process") {
+                break;
+            }
+        }
+
+        assert!(output.contains("handle-process"));
+        assert_eq!(process.execution_id(), spawned.handle().id());
+        assert_eq!(process.execution().status()?, ExecutionStatus::Completed);
+        assert_eq!(process.execution().process_records()?.len(), 1);
         Ok(())
     }
 

@@ -44,7 +44,7 @@ impl InMemoryExecutionStore {
             .lock()
             .map_err(|_| ExecutionError::StorePoisoned)?;
         state.next_execution += 1;
-        let id = ExecutionId(format!("wo-{}", state.next_execution));
+        let id = ExecutionId(format!("exec-{}", state.next_execution));
         let now = unix_timestamp_ms();
         let execution = Execution {
             id: id.clone(),

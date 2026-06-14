@@ -150,7 +150,7 @@ fn snapshot_round_trips_executions_events_and_approvals() -> Result<(), Box<dyn 
     assert_eq!(restored.approval_records(&execution.id)?.len(), 1);
 
     let next = restored.create(request()?, PermissionProfileSnapshot::read_only())?;
-    assert_eq!(next.id, ExecutionId("wo-2".to_string()));
+    assert_eq!(next.id, ExecutionId("exec-2".to_string()));
     Ok(())
 }
 
@@ -159,7 +159,7 @@ fn restore_rejects_mismatched_event_owner() -> Result<(), Box<dyn std::error::Er
     let store = InMemoryExecutionStore::default();
     let execution = store.create(request()?, PermissionProfileSnapshot::read_only())?;
     let mut snapshot = store.snapshot()?;
-    snapshot.executions[0].events[0].execution_id = Some(ExecutionId("wo-other".to_string()));
+    snapshot.executions[0].events[0].execution_id = Some(ExecutionId("exec-other".to_string()));
 
     let error = InMemoryExecutionStore::from_snapshot(snapshot).unwrap_err();
 

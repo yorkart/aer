@@ -64,7 +64,7 @@ fn dto_requests_round_trip_through_json() -> Result<(), Box<dyn std::error::Erro
 #[test]
 fn approval_request_round_trips_through_json() -> Result<(), Box<dyn std::error::Error>> {
     let request = ResolveApprovalRequest {
-        execution_id: ExecutionId("wo-approval".to_string()),
+        execution_id: ExecutionId("exec-approval".to_string()),
         decision: ApprovalDecision::Approved,
         reason: Some("approved in protocol test".to_string()),
     };
@@ -80,7 +80,7 @@ fn approval_request_round_trips_through_json() -> Result<(), Box<dyn std::error:
 fn run_approved_process_request_round_trips_through_json() -> Result<(), Box<dyn std::error::Error>>
 {
     let request = RunApprovedProcessRequest {
-        execution_id: ExecutionId("wo-process".to_string()),
+        execution_id: ExecutionId("exec-process".to_string()),
         options: ProcessSpawnOptions::default(),
     };
 
@@ -110,7 +110,7 @@ fn store_snapshot_response_round_trips_through_json() -> Result<(), Box<dyn std:
 fn process_audit_records_response_round_trips_through_json()
 -> Result<(), Box<dyn std::error::Error>> {
     let record = ProcessAuditRecord {
-        execution_id: ExecutionId("wo-1".to_string()),
+        execution_id: ExecutionId("exec-1".to_string()),
         process_id: ProcessId("proc-1".to_string()),
         last_state: Some("exited:0".to_string()),
         exit_code: Some(0),
