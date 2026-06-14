@@ -1,3 +1,12 @@
+pub use aer_diff_tracker::FileDelta;
+pub use aer_diff_tracker::FileDeltaKind;
+pub use aer_diff_tracker::FileDeltaSet;
+pub use aer_diff_tracker::SessionDiffLedger;
+pub use aer_diff_tracker::SessionDiffSnapshot;
+pub use aer_diff_tracker::SessionId as DiffSessionId;
+pub use aer_diff_tracker::TurnDiffSnapshot;
+pub use aer_diff_tracker::TurnDiffTracker;
+pub use aer_diff_tracker::TurnId;
 pub use aer_events::ApprovalDecision;
 pub use aer_events::KernelEvent;
 pub use aer_events::ProcessId;

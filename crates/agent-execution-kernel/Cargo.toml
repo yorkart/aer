@@ -14,6 +14,7 @@ doctest = false
 workspace = true
 
 [dependencies]
+aer-diff-tracker = { workspace = true }
 aer-events = { workspace = true }
 aer-execution-orchestrator = { workspace = true }
 aer-exec-policy = { workspace = true }

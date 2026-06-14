@@ -1,3 +1,4 @@
+pub use aer_diff_tracker as diff_tracker;
 pub use aer_events as events;
 pub use aer_exec_policy as exec_policy;
 pub use aer_execution_orchestrator as orchestrator;

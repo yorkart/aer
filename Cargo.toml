@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/aer-events",
+    "crates/aer-diff-tracker",
     "crates/aer-execution-orchestrator",
     "crates/aer-exec-policy",
     "crates/aer-protocol",
@@ -8,6 +9,9 @@ members = [
     "crates/aer-work-order",
     "crates/agent-execution-kernel",
     "crates/codex-execpolicy",
+    "crates/codex-apply-patch",
+    "crates/codex-exec-server",
+    "crates/codex-file-system",
     "crates/codex-network-proxy",
     "crates/codex-process-hardening",
     "crates/codex-sandboxing",
@@ -28,6 +32,7 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 aer-events = { path = "crates/aer-events" }
+aer-diff-tracker = { path = "crates/aer-diff-tracker" }
 aer-execution-orchestrator = { path = "crates/aer-execution-orchestrator" }
 aer-exec-policy = { path = "crates/aer-exec-policy" }
 aer-protocol = { path = "crates/aer-protocol" }
@@ -35,9 +40,14 @@ aer-process-runtime = { path = "crates/aer-process-runtime" }
 aer-work-order = { path = "crates/aer-work-order" }
 agent-execution-kernel = { path = "crates/agent-execution-kernel" }
 anyhow = "1"
+assert_cmd = "2"
+assert_matches = "1.5.0"
 base64 = "0.22.1"
 clap = "4"
+codex-apply-patch = { path = "crates/codex-apply-patch" }
+codex-exec-server = { path = "crates/codex-exec-server" }
 codex-execpolicy = { path = "crates/codex-execpolicy" }
+codex-file-system = { path = "crates/codex-file-system" }
 codex-network-proxy = { path = "crates/codex-network-proxy" }
 codex-process-hardening = { path = "crates/codex-process-hardening" }
 codex-protocol = { package = "codex-permission-profile", path = "crates/permission-profile" }
@@ -70,7 +80,9 @@ schemars = "0.8.22"
 serde = "1"
 serde_json = "1"
 sha2 = "0.10"
+sha1 = "0.10"
 shlex = "1.3.0"
+similar = "2.7.0"
 starlark = { version = "0.14.2", default-features = false }
 strum = "0.27.2"
 strum_macros = "0.28.0"

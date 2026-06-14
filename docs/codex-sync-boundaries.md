@@ -21,6 +21,12 @@ These crates are copied from upstream with minimal structural changes:
 - `crates/codex-execpolicy`
   - upstream: `execpolicy`
   - purpose: prefix policy parsing, decisions, and amendments
+- `crates/codex-file-system`
+  - upstream: `file-system`
+  - purpose: filesystem trait and sandbox context used by Codex file tools
+- `crates/codex-apply-patch`
+  - upstream: `apply-patch`
+  - purpose: Codex patch parser/applier and committed textual delta capture
 - `crates/codex-sandboxing`
   - upstream: `sandboxing`
   - purpose: sandbox selection and platform policy transforms
@@ -44,6 +50,11 @@ These crates are copied from upstream with minimal structural changes:
 
 Prefer upstream-shaped patches inside these crates. AER-specific behavior should
 usually live in adapter crates instead of being mixed into copied modules.
+
+`crates/codex-exec-server` is currently a narrow compatibility shim, not a full
+copy of upstream `exec-server`. It re-exports `codex-file-system` and provides a
+local `LOCAL_FS` implementation needed by `codex-apply-patch`, avoiding the
+larger remote execution/server dependency surface until AER needs it.
 
 ## Permission Profile Crate
 
@@ -81,6 +92,11 @@ PermissionProfileSnapshot {
 
 ## AER-Owned Crates
 
+- `crates/aer-diff-tracker`: turn/session diff aggregation. The turn-level
+  tracker is extracted from Codex `core/src/turn_diff_tracker.rs` and adapted to
+  AER-owned `FileDeltaSet` inputs, while the session ledger is AER-owned glue for
+  grouping multiple turns under one session. It also accepts
+  `codex-apply-patch` committed deltas via conversion.
 - `crates/aer-events`: stable execution-kernel event payloads that are not tied
   to any Codex UI/session protocol.
 - `crates/aer-exec-policy`: AER assessment adapter over copied
