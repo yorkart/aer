@@ -185,6 +185,12 @@ pub struct ResolveApprovalRequest {
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RunApprovedProcessRequest {
+    pub work_order_id: WorkOrderId,
+    pub options: ProcessSpawnOptions,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WriteStdinRequest {
     pub process_id: ProcessId,
     pub bytes: Vec<u8>,
@@ -272,6 +278,16 @@ impl<'a> KernelProtocolAdapter<'a> {
         request: SpawnProcessRequest,
     ) -> Result<SpawnProcessResponse, KernelError> {
         Ok(self.kernel.spawn_process(request.into())?.into())
+    }
+
+    pub fn run_approved_process(
+        &self,
+        request: RunApprovedProcessRequest,
+    ) -> Result<SpawnProcessResponse, KernelError> {
+        Ok(self
+            .kernel
+            .run_approved_process(&request.work_order_id, request.options.into())?
+            .into())
     }
 
     pub fn list_processes(&self) -> Result<ListProcessesResponse, KernelError> {
@@ -443,6 +459,21 @@ mod tests {
     }
 
     #[test]
+    fn run_approved_process_request_round_trips_through_json()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let request = RunApprovedProcessRequest {
+            work_order_id: WorkOrderId("wo-process".to_string()),
+            options: ProcessSpawnOptions::default(),
+        };
+
+        let encoded = serde_json::to_string(&request)?;
+        let decoded: RunApprovedProcessRequest = serde_json::from_str(&encoded)?;
+
+        assert_eq!(decoded, request);
+        Ok(())
+    }
+
+    #[test]
     fn adapter_executes_command_request() -> Result<(), KernelError> {
         let kernel = Kernel::default_local()?;
         let adapter = KernelProtocolAdapter::new(&kernel);
@@ -550,6 +581,45 @@ mod tests {
                 .as_ref()
                 .map(|runtime| runtime.stdout.as_str()),
             Some("protocol-approved")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn adapter_runs_approved_process() -> Result<(), Box<dyn std::error::Error>> {
+        let kernel = Kernel::default_local()?;
+        let pending = kernel.store().create_with_sandbox_permissions(
+            CommandRequest::new(
+                "session-1",
+                AbsolutePathBuf::try_from(
+                    std::env::current_dir().expect("current dir is available"),
+                )
+                .expect("current dir is absolute"),
+                vec!["/bin/echo".to_string(), "process-approved".to_string()],
+                ExecutionMode::NonInteractive,
+            ),
+            PermissionProfileSnapshot::read_only(),
+            codex_protocol::models::SandboxPermissions::UseDefault,
+        )?;
+        kernel
+            .store()
+            .request_approval(&pending.id, "approval required")?;
+        let adapter = KernelProtocolAdapter::new(&kernel);
+        adapter.resolve_approval(ResolveApprovalRequest {
+            work_order_id: pending.id.clone(),
+            decision: ApprovalDecision::Approved,
+            reason: Some("approved in process adapter test".to_string()),
+        })?;
+
+        let response = adapter.run_approved_process(RunApprovedProcessRequest {
+            work_order_id: pending.id,
+            options: ProcessSpawnOptions::default(),
+        })?;
+
+        assert!(response.process.is_some());
+        assert_eq!(
+            response.work_order.status,
+            aer_work_order::WorkOrderStatus::Running
         );
         Ok(())
     }

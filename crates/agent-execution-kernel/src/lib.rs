@@ -167,6 +167,36 @@ impl Kernel {
         }
     }
 
+    pub fn run_approved_process(
+        &self,
+        id: &WorkOrderId,
+        options: SpawnBackgroundOptions,
+    ) -> Result<BackgroundSpawnSubmission, KernelError> {
+        let work_order = self.store.get(id)?;
+        let assessment = PolicyAssessment {
+            decision: PolicyAssessmentDecision::Allow,
+            reason: None,
+            evaluated_commands: vec![work_order.request.argv.clone()],
+            used_complex_parsing: false,
+            bypass_sandbox: false,
+        };
+        self.store.start(&work_order.id)?;
+        let process = self.process_manager.spawn_background_work_order(
+            &work_order,
+            &assessment,
+            work_order.sandbox_permissions,
+            options,
+        )?;
+        self.store
+            .record_process_state(&work_order.id, process.id.clone(), "running")?;
+        let work_order = self.store.get(&work_order.id)?;
+        Ok(BackgroundSpawnSubmission {
+            work_order,
+            assessment,
+            process: Some(process),
+        })
+    }
+
     pub fn list_work_orders(&self) -> Result<Vec<WorkOrder>, KernelError> {
         Ok(self.store.list()?)
     }
@@ -653,6 +683,51 @@ mod tests {
                 .map(|runtime| runtime.stdout.as_str()),
             Some("approved-run\n")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn kernel_runs_approved_background_process() -> Result<(), Box<dyn std::error::Error>> {
+        let mut parser = PolicyParser::new();
+        parser.parse(
+            "test.rules",
+            r#"prefix_rule(pattern = ["/bin/echo"], decision = "prompt")"#,
+        )?;
+        let kernel = Kernel::new(KernelConfig {
+            policy: parser.build(),
+            process: LocalProcessRuntimeConfig::default(),
+        })?;
+        let submission = kernel.spawn_process(
+            BackgroundSpawnRequest::new(
+                command(
+                    &["/bin/echo", "approved-background"],
+                    ExecutionMode::NonInteractive,
+                )?,
+                PermissionProfileSnapshot::read_only(),
+            )
+            .with_approval_mode(ApprovalMode::OnRequest),
+        )?;
+        assert!(submission.process.is_none());
+        kernel.resolve_approval(
+            &submission.work_order.id,
+            ApprovalDecision::Approved,
+            Some("approved for background run".to_string()),
+        )?;
+
+        let started = kernel
+            .run_approved_process(&submission.work_order.id, SpawnBackgroundOptions::default())?;
+        let process = started.process.expect("approved process starts");
+
+        let mut output = String::new();
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(50));
+            output = kernel.read_process_output(&process.id)?.stdout;
+            if output.contains("approved-background") {
+                break;
+            }
+        }
+
+        assert!(output.contains("approved-background"));
         Ok(())
     }
 }
