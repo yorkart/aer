@@ -91,9 +91,10 @@ PermissionProfileSnapshot {
 - `crates/aer-process-runtime`: local process runtime adapter over copied
   `codex-utils-pty`, currently covering non-interactive pipe execution, exit
   status, timeout, capped stdout/stderr collection, and background pipe process
-  management with list/read/write/terminate operations plus PTY spawn/resize.
+  management with list/read/write/terminate operations, PTY spawn/resize, and
+  optional managed-process event sinks for output deltas and exit state.
 - `crates/aer-work-order`: immutable request snapshots, status machine, audit events,
-  approval records, process records, and terminal results.
+  approval records, process records, output delta events, and terminal results.
 - `crates/agent-execution-kernel`: small facade crate that re-exports the
   current AER-owned API and the permission profile surface. Its `Kernel` type is
   the agent-facing composition layer for local execution, background/PTY process
@@ -103,9 +104,8 @@ PermissionProfileSnapshot {
 ## AER-Owned Crates To Add Next
 
 - `aer-process-runtime` richer lifecycle support: continue adapting
-  `codex-rs/core/src/unified_exec` concepts for process event streaming,
-  interrupt signals, and background process persistence beyond the current
-  `Kernel` facade controls.
+  `codex-rs/core/src/unified_exec` concepts for interrupt signals and
+  background process persistence beyond the current `Kernel` facade controls.
 - `aer-protocol`: thin public API exposed to Agent layers.
 
 ## Do Not Copy Into Kernel

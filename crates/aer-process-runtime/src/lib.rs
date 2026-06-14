@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -112,15 +113,50 @@ impl LocalProcessRuntime {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ManagedProcessEvent {
+    pub process_id: ProcessId,
+    pub work_order_id: WorkOrderId,
+    pub payload: ManagedProcessEventPayload,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ManagedProcessEventPayload {
+    OutputDelta { stream: OutputStream, text: String },
+    ProcessState { state: String },
+    Exited { exit_code: i32 },
+}
+
+pub type ManagedProcessEventSink = Arc<dyn Fn(ManagedProcessEvent) + Send + Sync + 'static>;
+
+#[derive(Clone)]
 pub struct LocalProcessManager {
     config: LocalProcessRuntimeConfig,
     state: Arc<Mutex<ProcessManagerState>>,
     runtime: Arc<tokio::runtime::Runtime>,
+    event_sink: Option<ManagedProcessEventSink>,
+}
+
+impl fmt::Debug for LocalProcessManager {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LocalProcessManager")
+            .field("config", &self.config)
+            .field("state", &self.state)
+            .field("has_event_sink", &self.event_sink.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl LocalProcessManager {
     pub fn new(config: LocalProcessRuntimeConfig) -> Result<Self, LocalProcessRuntimeError> {
+        Self::new_with_event_sink(config, None)
+    }
+
+    pub fn new_with_event_sink(
+        config: LocalProcessRuntimeConfig,
+        event_sink: Option<ManagedProcessEventSink>,
+    ) -> Result<Self, LocalProcessRuntimeError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -129,6 +165,7 @@ impl LocalProcessManager {
             config,
             state: Arc::new(Mutex::new(ProcessManagerState::default())),
             runtime: Arc::new(runtime),
+            event_sink,
         })
     }
 
@@ -154,6 +191,7 @@ impl LocalProcessManager {
         let request = request.clone();
         let state = Arc::clone(&self.state);
         let runtime = Arc::clone(&self.runtime);
+        let event_sink = self.event_sink.clone();
 
         runtime.block_on(async move {
             let (program, args) = request
@@ -211,6 +249,7 @@ impl LocalProcessManager {
                 stdout_rx,
                 stderr_rx,
                 exit_rx,
+                event_sink,
             );
             Ok(snapshot)
         })
@@ -341,7 +380,22 @@ impl LocalProcessManager {
         record.handle.terminate();
         record.status = ManagedProcessStatus::Terminated;
         record.exit_code = record.exit_code.or(Some(130));
-        Ok(record.snapshot())
+        let snapshot = record.snapshot();
+        let event = self.event_sink.as_ref().map(|sink| {
+            let event = ManagedProcessEvent {
+                process_id: snapshot.id.clone(),
+                work_order_id: snapshot.work_order_id.clone(),
+                payload: ManagedProcessEventPayload::ProcessState {
+                    state: "terminated".to_string(),
+                },
+            };
+            (Arc::clone(sink), event)
+        });
+        drop(guard);
+        if let Some((sink, event)) = event {
+            sink(event);
+        }
+        Ok(snapshot)
     }
 }
 
@@ -588,9 +642,11 @@ fn spawn_background_watchers(
     mut stdout_rx: mpsc::Receiver<Vec<u8>>,
     mut stderr_rx: mpsc::Receiver<Vec<u8>>,
     exit_rx: tokio::sync::oneshot::Receiver<i32>,
+    event_sink: Option<ManagedProcessEventSink>,
 ) {
     let stdout_state = Arc::clone(&state);
     let stdout_process_id = process_id.clone();
+    let stdout_sink = event_sink.clone();
     handle.spawn(async move {
         while let Some(chunk) = stdout_rx.recv().await {
             append_process_output(
@@ -599,11 +655,19 @@ fn spawn_background_watchers(
                 OutputStream::Stdout,
                 &chunk,
             );
+            emit_output_event(
+                &stdout_state,
+                &stdout_process_id,
+                OutputStream::Stdout,
+                &chunk,
+                &stdout_sink,
+            );
         }
     });
 
     let stderr_state = Arc::clone(&state);
     let stderr_process_id = process_id.clone();
+    let stderr_sink = event_sink.clone();
     handle.spawn(async move {
         while let Some(chunk) = stderr_rx.recv().await {
             append_process_output(
@@ -612,17 +676,33 @@ fn spawn_background_watchers(
                 OutputStream::Stderr,
                 &chunk,
             );
+            emit_output_event(
+                &stderr_state,
+                &stderr_process_id,
+                OutputStream::Stderr,
+                &chunk,
+                &stderr_sink,
+            );
         }
     });
 
     handle.spawn(async move {
         let exit_code = exit_rx.await.unwrap_or(-1);
+        let mut event = None;
         if let Ok(mut guard) = state.lock()
             && let Some(record) = guard.processes.get_mut(&process_id.0)
             && record.status == ManagedProcessStatus::Running
         {
             record.status = ManagedProcessStatus::Exited;
             record.exit_code = Some(exit_code);
+            event = Some(ManagedProcessEvent {
+                process_id: process_id.clone(),
+                work_order_id: record.work_order_id.clone(),
+                payload: ManagedProcessEventPayload::Exited { exit_code },
+            });
+        }
+        if let (Some(sink), Some(event)) = (event_sink, event) {
+            sink(event);
         }
     });
 }
@@ -640,6 +720,35 @@ fn append_process_output(
     }
 }
 
+fn emit_output_event(
+    state: &Arc<Mutex<ProcessManagerState>>,
+    process_id: &ProcessId,
+    stream: OutputStream,
+    chunk: &[u8],
+    event_sink: &Option<ManagedProcessEventSink>,
+) {
+    let Some(sink) = event_sink else {
+        return;
+    };
+    let work_order_id = {
+        let Ok(guard) = state.lock() else {
+            return;
+        };
+        let Some(record) = guard.processes.get(&process_id.0) else {
+            return;
+        };
+        record.work_order_id.clone()
+    };
+    sink(ManagedProcessEvent {
+        process_id: process_id.clone(),
+        work_order_id,
+        payload: ManagedProcessEventPayload::OutputDelta {
+            stream,
+            text: String::from_utf8_lossy(chunk).into_owned(),
+        },
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,6 +763,7 @@ mod tests {
     use aer_work_order::WorkOrderStatus;
     use codex_execpolicy::Policy;
     use codex_utils_absolute_path::AbsolutePathBuf;
+    use std::sync::Mutex;
 
     fn command(argv: &[&str]) -> Result<CommandRequest, Box<dyn std::error::Error>> {
         Ok(CommandRequest::new(
@@ -750,6 +860,43 @@ mod tests {
         });
         let output = manager.read_output(&snapshot.id)?;
         assert_eq!(output.stdout, "hello\n");
+        Ok(())
+    }
+
+    #[test]
+    fn manager_emits_background_process_events() -> Result<(), Box<dyn std::error::Error>> {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink_events = Arc::clone(&events);
+        let manager = LocalProcessManager::new_with_event_sink(
+            LocalProcessRuntimeConfig::default(),
+            Some(Arc::new(move |event| {
+                sink_events.lock().expect("event mutex").push(event);
+            })),
+        )?;
+        let snapshot = manager.spawn_background(
+            &command(&["/bin/echo", "evented"])?,
+            WorkOrderId("wo-test".to_string()),
+        )?;
+
+        wait_until(|| {
+            events.lock().expect("event mutex").iter().any(|event| {
+                event.process_id == snapshot.id
+                    && matches!(
+                        &event.payload,
+                        ManagedProcessEventPayload::OutputDelta { text, .. }
+                            if text.contains("evented")
+                    )
+            })
+        });
+        wait_until(|| {
+            events.lock().expect("event mutex").iter().any(|event| {
+                event.process_id == snapshot.id
+                    && matches!(
+                        event.payload,
+                        ManagedProcessEventPayload::Exited { exit_code: 0 }
+                    )
+            })
+        });
         Ok(())
     }
 

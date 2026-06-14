@@ -5,6 +5,8 @@ pub use aer_process_runtime as process_runtime;
 pub use aer_work_order as work_order;
 pub use codex_protocol as permission_profile;
 
+use std::sync::Arc;
+
 use aer_events::KernelEvent;
 use aer_events::ProcessId;
 use aer_events::WorkOrderId;
@@ -21,6 +23,8 @@ use aer_process_runtime::LocalProcessManager;
 use aer_process_runtime::LocalProcessRuntime;
 use aer_process_runtime::LocalProcessRuntimeConfig;
 use aer_process_runtime::LocalProcessRuntimeError;
+use aer_process_runtime::ManagedProcessEvent;
+use aer_process_runtime::ManagedProcessEventPayload;
 use aer_process_runtime::ManagedProcessOutput;
 use aer_process_runtime::ManagedProcessSnapshot;
 use aer_process_runtime::SpawnBackgroundOptions;
@@ -61,7 +65,10 @@ impl Kernel {
         let store = InMemoryWorkOrderStore::default();
         let runtime = LocalProcessRuntime::new(config.process.clone());
         let orchestrator = ExecutionOrchestrator::new(store.clone(), config.policy, runtime);
-        let process_manager = LocalProcessManager::new(config.process)?;
+        let process_manager = LocalProcessManager::new_with_event_sink(
+            config.process,
+            Some(process_event_sink(store.clone())),
+        )?;
         Ok(Self {
             store,
             orchestrator,
@@ -131,6 +138,8 @@ impl Kernel {
                     work_order.id.clone(),
                     request.options,
                 )?;
+                self.store
+                    .record_process_state(&work_order.id, process.id.clone(), "running")?;
                 let work_order = self.store.get(&work_order.id)?;
                 Ok(BackgroundSpawnSubmission {
                     work_order,
@@ -178,8 +187,29 @@ impl Kernel {
     }
 
     pub fn terminate_process(&self, id: &ProcessId) -> Result<ManagedProcessSnapshot, KernelError> {
-        Ok(self.process_manager.terminate(id)?)
+        let snapshot = self.process_manager.terminate(id)?;
+        let _ = self.store.cancel(
+            &snapshot.work_order_id,
+            Some("process terminated".to_string()),
+        );
+        Ok(snapshot)
     }
+}
+
+fn process_event_sink(
+    store: InMemoryWorkOrderStore,
+) -> Arc<dyn Fn(ManagedProcessEvent) + Send + Sync + 'static> {
+    Arc::new(move |event| match event.payload {
+        ManagedProcessEventPayload::OutputDelta { stream, text } => {
+            let _ = store.record_output_delta(&event.work_order_id, event.process_id, stream, text);
+        }
+        ManagedProcessEventPayload::ProcessState { state } => {
+            let _ = store.record_process_state(&event.work_order_id, event.process_id, state);
+        }
+        ManagedProcessEventPayload::Exited { exit_code } => {
+            let _ = store.finish_running_process(&event.work_order_id, event.process_id, exit_code);
+        }
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -251,6 +281,8 @@ pub mod prelude {
     pub use aer_process_runtime::LocalProcessManager;
     pub use aer_process_runtime::LocalProcessRuntime;
     pub use aer_process_runtime::LocalProcessRuntimeConfig;
+    pub use aer_process_runtime::ManagedProcessEvent;
+    pub use aer_process_runtime::ManagedProcessEventPayload;
     pub use aer_process_runtime::ManagedProcessMode;
     pub use aer_process_runtime::ManagedProcessOutput;
     pub use aer_process_runtime::ManagedProcessSnapshot;
@@ -274,6 +306,7 @@ pub mod prelude {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aer_events::KernelEventPayload;
     use aer_process_runtime::ManagedProcessMode;
     use aer_work_order::ExecutionMode;
     use aer_work_order::WorkOrderStatus;
@@ -352,6 +385,51 @@ mod tests {
             }
         }
         assert!(output.contains("pty-facade"), "output was {output:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn kernel_records_background_process_output_events() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        let submission = kernel.spawn_process(
+            BackgroundSpawnRequest::new(
+                command(
+                    &["/bin/sh", "-c", "printf event-facade"],
+                    ExecutionMode::NonInteractive,
+                )?,
+                PermissionProfileSnapshot::read_only(),
+            )
+            .with_approval_mode(ApprovalMode::Never),
+        )?;
+        let work_order_id = submission.work_order.id;
+
+        let mut events = Vec::new();
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(50));
+            events = kernel.work_order_events(&work_order_id)?;
+            if events.iter().any(|event| {
+                matches!(
+                    &event.payload,
+                    KernelEventPayload::OutputDelta { text, .. }
+                        if text.contains("event-facade")
+                )
+            }) {
+                break;
+            }
+        }
+
+        assert!(events.iter().any(|event| {
+            matches!(
+                &event.payload,
+                KernelEventPayload::OutputDelta { text, .. }
+                    if text.contains("event-facade")
+            )
+        }));
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
+        );
         Ok(())
     }
 }

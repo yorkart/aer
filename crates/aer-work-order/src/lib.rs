@@ -6,6 +6,8 @@ use aer_events::ApprovalDecision;
 use aer_events::EventId;
 use aer_events::KernelEvent;
 use aer_events::KernelEventPayload;
+use aer_events::OutputStream;
+use aer_events::ProcessId;
 pub use aer_events::WorkOrderId;
 use aer_events::unix_timestamp_ms;
 use codex_protocol::models::ActivePermissionProfile;
@@ -322,6 +324,99 @@ impl InMemoryWorkOrderStore {
         )
     }
 
+    pub fn record_process_state(
+        &self,
+        id: &WorkOrderId,
+        process_id: ProcessId,
+        state: impl Into<String>,
+    ) -> Result<(), WorkOrderError> {
+        let mut store_state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        if !store_state.work_orders.contains_key(&id.0) {
+            return Err(WorkOrderError::NotFound(id.0.clone()));
+        }
+        Self::push_event_locked(
+            &mut store_state,
+            id,
+            KernelEventPayload::ProcessState {
+                process_id,
+                state: state.into(),
+            },
+        );
+        Ok(())
+    }
+
+    pub fn record_output_delta(
+        &self,
+        id: &WorkOrderId,
+        process_id: ProcessId,
+        stream: OutputStream,
+        text: impl Into<String>,
+    ) -> Result<(), WorkOrderError> {
+        let mut store_state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        if !store_state.work_orders.contains_key(&id.0) {
+            return Err(WorkOrderError::NotFound(id.0.clone()));
+        }
+        Self::push_event_locked(
+            &mut store_state,
+            id,
+            KernelEventPayload::OutputDelta {
+                process_id,
+                stream,
+                text: text.into(),
+            },
+        );
+        Ok(())
+    }
+
+    pub fn finish_running_process(
+        &self,
+        id: &WorkOrderId,
+        process_id: ProcessId,
+        exit_code: i32,
+    ) -> Result<WorkOrder, WorkOrderError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        let current = state
+            .work_orders
+            .get(id.0.as_str())
+            .ok_or_else(|| WorkOrderError::NotFound(id.0.clone()))?
+            .status;
+        if current.is_terminal() {
+            return Err(WorkOrderError::Terminal(current));
+        }
+        let target = if exit_code == 0 {
+            WorkOrderStatus::Completed
+        } else {
+            WorkOrderStatus::Failed
+        };
+        let work_order = Self::set_status_locked(&mut state, id, target)?;
+        Self::push_event_locked(
+            &mut state,
+            id,
+            KernelEventPayload::ProcessState {
+                process_id,
+                state: format!("exited:{exit_code}"),
+            },
+        );
+        Self::push_event_locked(
+            &mut state,
+            id,
+            KernelEventPayload::End {
+                status: target.as_str().to_string(),
+                message: Some(format!("process exited with code {exit_code}")),
+            },
+        );
+        Ok(work_order)
+    }
+
     pub fn complete(
         &self,
         id: &WorkOrderId,
@@ -541,6 +636,36 @@ mod tests {
             events[2].payload,
             KernelEventPayload::ApprovalResolved { .. }
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn process_events_can_be_recorded() -> Result<(), Box<dyn std::error::Error>> {
+        let store = InMemoryWorkOrderStore::default();
+        let work_order = store.create(request()?, PermissionProfileSnapshot::read_only())?;
+        store.start(&work_order.id)?;
+        let process_id = aer_events::ProcessId("proc-test".to_string());
+
+        store.record_output_delta(
+            &work_order.id,
+            process_id.clone(),
+            aer_events::OutputStream::Stdout,
+            "hello",
+        )?;
+        let completed = store.finish_running_process(&work_order.id, process_id, 0)?;
+
+        assert_eq!(completed.status, WorkOrderStatus::Completed);
+        let events = store.events(&work_order.id)?;
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event.payload, KernelEventPayload::OutputDelta { .. }))
+        );
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
+        );
         Ok(())
     }
 
