@@ -34,6 +34,7 @@ dependencies = [
 name = "aer-execution-orchestrator"
 version = "0.0.0"
 dependencies = [
+ "aer-events",
  "aer-exec-policy",
  "aer-work-order",
  "codex-execpolicy",
