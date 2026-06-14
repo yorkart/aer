@@ -1,8 +1,8 @@
 use agent_execution_runtime::RuntimeError;
 
 use crate::AckResponse;
-use crate::ListBackgroundTerminalsResponse;
 use crate::ListProcessesResponse;
+use crate::ListTerminalsResponse;
 use crate::ProcessIdRequest;
 use crate::ProcessOutputResponse;
 use crate::ProcessSnapshotResponse;
@@ -18,11 +18,9 @@ impl<'a> RuntimeProtocolAdapter<'a> {
         })
     }
 
-    pub fn list_background_terminals(
-        &self,
-    ) -> Result<ListBackgroundTerminalsResponse, RuntimeError> {
-        Ok(ListBackgroundTerminalsResponse {
-            terminals: self.runtime.list_background_terminals()?,
+    pub fn list_terminals(&self) -> Result<ListTerminalsResponse, RuntimeError> {
+        Ok(ListTerminalsResponse {
+            terminals: self.runtime.list_terminals()?,
         })
     }
 

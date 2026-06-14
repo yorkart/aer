@@ -39,7 +39,7 @@ fn exec_request_converts_to_runtime_request() {
 #[test]
 fn spawn_request_converts_to_runtime_request() {
     let request = SpawnProcessRequest::new(command(), PermissionProfileSnapshot::read_only());
-    let runtime_request = agent_execution_runtime::BackgroundSpawnRequest::from(request);
+    let runtime_request = agent_execution_runtime::ManagedSpawnRequest::from(request);
     assert_eq!(runtime_request.command.argv, ["/bin/echo", "hello"]);
     assert_eq!(runtime_request.approval_mode, ApprovalMode::OnRequest);
 }

@@ -16,16 +16,16 @@ use crate::LocalProcessRuntimeConfig;
 use crate::LocalProcessRuntimeError;
 use crate::managed_state::ManagedProcessRecord;
 use crate::managed_state::ProcessManagerState;
-use crate::managed_state::spawn_background_watchers;
+use crate::managed_state::spawn_managed_process_watchers;
 use crate::managed_types::ManagedProcessEvent;
 use crate::managed_types::ManagedProcessEventPayload;
 use crate::managed_types::ManagedProcessEventSink;
 use crate::managed_types::ManagedProcessMode;
+use crate::managed_types::ManagedProcessOptions;
 use crate::managed_types::ManagedProcessOutput;
 use crate::managed_types::ManagedProcessSnapshot;
 use crate::managed_types::ManagedProcessStatus;
 use crate::managed_types::ProcessSignal;
-use crate::managed_types::SpawnBackgroundOptions;
 use crate::managed_types::TerminalSize;
 use crate::runtime::prepare_launch;
 
@@ -79,23 +79,19 @@ impl LocalProcessManager {
         })
     }
 
-    pub fn spawn_background(
+    pub fn spawn_managed(
         &self,
         request: &CommandRequest,
         work_order_id: WorkOrderId,
     ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
-        self.spawn_background_with_options(
-            request,
-            work_order_id,
-            SpawnBackgroundOptions::default(),
-        )
+        self.spawn_managed_with_options(request, work_order_id, ManagedProcessOptions::default())
     }
 
-    pub fn spawn_background_with_options(
+    pub fn spawn_managed_with_options(
         &self,
         request: &CommandRequest,
         work_order_id: WorkOrderId,
-        options: SpawnBackgroundOptions,
+        options: ManagedProcessOptions,
     ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
         let assessment = PolicyAssessment {
             decision: aer_exec_policy::PolicyAssessmentDecision::Allow,
@@ -105,7 +101,7 @@ impl LocalProcessManager {
             bypass_sandbox: true,
         };
         let permission_snapshot = PermissionProfileSnapshot::read_only();
-        self.spawn_background_prepared(
+        self.spawn_managed_prepared(
             request,
             &permission_snapshot,
             &assessment,
@@ -115,14 +111,14 @@ impl LocalProcessManager {
         )
     }
 
-    pub fn spawn_background_work_order(
+    pub fn spawn_managed_work_order(
         &self,
         work_order: &WorkOrder,
         assessment: &PolicyAssessment,
         sandbox_permissions: SandboxPermissions,
-        options: SpawnBackgroundOptions,
+        options: ManagedProcessOptions,
     ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
-        self.spawn_background_prepared(
+        self.spawn_managed_prepared(
             &work_order.request,
             &work_order.permission_snapshot,
             assessment,
@@ -132,14 +128,14 @@ impl LocalProcessManager {
         )
     }
 
-    fn spawn_background_prepared(
+    fn spawn_managed_prepared(
         &self,
         request: &CommandRequest,
         permission_snapshot: &PermissionProfileSnapshot,
         assessment: &PolicyAssessment,
         sandbox_permissions: SandboxPermissions,
         work_order_id: WorkOrderId,
-        options: SpawnBackgroundOptions,
+        options: ManagedProcessOptions,
     ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
         let config = self.config.clone();
         let network_proxy = self.network_proxy.clone();
@@ -209,7 +205,7 @@ impl LocalProcessManager {
             guard.processes.insert(process_id.0.clone(), record);
             drop(guard);
 
-            spawn_background_watchers(
+            spawn_managed_process_watchers(
                 tokio::runtime::Handle::current(),
                 Arc::clone(&state),
                 process_id,

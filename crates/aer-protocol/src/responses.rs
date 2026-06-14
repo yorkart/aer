@@ -7,8 +7,8 @@ use aer_work_order::ApprovalRecord;
 use aer_work_order::ProcessAuditRecord;
 use aer_work_order::WorkOrder;
 use aer_work_order::WorkOrderStoreSnapshot;
-use agent_execution_runtime::BackgroundSpawnSubmission;
-use agent_execution_runtime::BackgroundTerminalInfo;
+use agent_execution_runtime::ManagedSpawnSubmission;
+use agent_execution_runtime::TerminalInfo;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -38,8 +38,8 @@ pub struct SpawnProcessResponse {
     pub process: Option<ManagedProcessSnapshot>,
 }
 
-impl From<BackgroundSpawnSubmission> for SpawnProcessResponse {
-    fn from(value: BackgroundSpawnSubmission) -> Self {
+impl From<ManagedSpawnSubmission> for SpawnProcessResponse {
+    fn from(value: ManagedSpawnSubmission) -> Self {
         Self {
             work_order: value.work_order,
             assessment: value.assessment,
@@ -64,15 +64,15 @@ pub struct ListProcessesResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListBackgroundTerminalsResponse {
-    pub terminals: Vec<BackgroundTerminalInfo>,
+pub struct ListTerminalsResponse {
+    pub terminals: Vec<TerminalInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeSnapshotResponse {
     pub work_orders: Vec<WorkOrder>,
     pub processes: Vec<ManagedProcessSnapshot>,
-    pub background_terminals: Vec<BackgroundTerminalInfo>,
+    pub terminals: Vec<TerminalInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

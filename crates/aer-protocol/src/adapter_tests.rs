@@ -91,7 +91,7 @@ fn adapter_returns_runtime_snapshot() -> Result<(), RuntimeError> {
     assert_eq!(snapshot.work_orders.len(), 1);
     assert_eq!(snapshot.work_orders[0].id, created.work_order.id);
     assert!(snapshot.processes.is_empty());
-    assert!(snapshot.background_terminals.is_empty());
+    assert!(snapshot.terminals.is_empty());
     Ok(())
 }
 

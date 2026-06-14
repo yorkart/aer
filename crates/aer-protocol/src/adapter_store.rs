@@ -18,7 +18,7 @@ impl<'a> RuntimeProtocolAdapter<'a> {
         Ok(RuntimeSnapshotResponse {
             work_orders: self.runtime.list_work_orders()?,
             processes: self.runtime.list_processes()?,
-            background_terminals: self.runtime.list_background_terminals()?,
+            terminals: self.runtime.list_terminals()?,
         })
     }
 

@@ -8,16 +8,16 @@ use crate::LocalProcessRuntimeConfig;
 use crate::LocalProcessRuntimeError;
 use crate::ManagedProcessEventPayload;
 use crate::ManagedProcessMode;
+use crate::ManagedProcessOptions;
 use crate::ManagedProcessStatus;
-use crate::SpawnBackgroundOptions;
 use crate::TerminalSize;
 use crate::tests::test_support::command;
 use crate::tests::test_support::wait_until;
 
 #[test]
-fn manager_spawns_and_lists_background_process() -> Result<(), Box<dyn std::error::Error>> {
+fn manager_spawns_and_lists_managed_process() -> Result<(), Box<dyn std::error::Error>> {
     let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
-    let snapshot = manager.spawn_background(
+    let snapshot = manager.spawn_managed(
         &command(&["/bin/echo", "hello"])?,
         WorkOrderId("wo-test".to_string()),
     )?;
@@ -40,7 +40,7 @@ fn manager_spawns_and_lists_background_process() -> Result<(), Box<dyn std::erro
 }
 
 #[test]
-fn manager_emits_background_process_events() -> Result<(), Box<dyn std::error::Error>> {
+fn manager_emits_managed_process_events() -> Result<(), Box<dyn std::error::Error>> {
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink_events = Arc::clone(&events);
     let manager = LocalProcessManager::new_with_event_sink(
@@ -49,7 +49,7 @@ fn manager_emits_background_process_events() -> Result<(), Box<dyn std::error::E
             sink_events.lock().expect("event mutex").push(event);
         })),
     )?;
-    let snapshot = manager.spawn_background(
+    let snapshot = manager.spawn_managed(
         &command(&["/bin/echo", "evented"])?,
         WorkOrderId("wo-test".to_string()),
     )?;
@@ -77,10 +77,10 @@ fn manager_emits_background_process_events() -> Result<(), Box<dyn std::error::E
 }
 
 #[test]
-fn manager_writes_stdin_to_background_process() -> Result<(), Box<dyn std::error::Error>> {
+fn manager_writes_stdin_to_managed_process() -> Result<(), Box<dyn std::error::Error>> {
     let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
     let snapshot =
-        manager.spawn_background(&command(&["/bin/cat"])?, WorkOrderId("wo-test".to_string()))?;
+        manager.spawn_managed(&command(&["/bin/cat"])?, WorkOrderId("wo-test".to_string()))?;
 
     manager.write_stdin(&snapshot.id, b"hello\n".to_vec())?;
     manager.close_stdin(&snapshot.id)?;
@@ -101,9 +101,9 @@ fn manager_writes_stdin_to_background_process() -> Result<(), Box<dyn std::error
 }
 
 #[test]
-fn manager_terminates_background_process() -> Result<(), Box<dyn std::error::Error>> {
+fn manager_terminates_managed_process() -> Result<(), Box<dyn std::error::Error>> {
     let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
-    let snapshot = manager.spawn_background(
+    let snapshot = manager.spawn_managed(
         &command(&["/bin/sh", "-c", "sleep 5"])?,
         WorkOrderId("wo-test".to_string()),
     )?;
@@ -116,10 +116,10 @@ fn manager_terminates_background_process() -> Result<(), Box<dyn std::error::Err
 #[test]
 fn manager_spawns_pty_process_and_resizes() -> Result<(), Box<dyn std::error::Error>> {
     let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
-    let snapshot = manager.spawn_background_with_options(
+    let snapshot = manager.spawn_managed_with_options(
         &command(&["/bin/sh"])?,
         WorkOrderId("wo-test".to_string()),
-        SpawnBackgroundOptions {
+        ManagedProcessOptions {
             mode: ManagedProcessMode::Pty,
             terminal_size: TerminalSize { rows: 12, cols: 40 },
         },
@@ -143,7 +143,7 @@ fn manager_spawns_pty_process_and_resizes() -> Result<(), Box<dyn std::error::Er
 fn manager_rejects_resize_for_pipe_process() -> Result<(), Box<dyn std::error::Error>> {
     let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
     let snapshot =
-        manager.spawn_background(&command(&["/bin/cat"])?, WorkOrderId("wo-test".to_string()))?;
+        manager.spawn_managed(&command(&["/bin/cat"])?, WorkOrderId("wo-test".to_string()))?;
 
     let err = manager
         .resize(&snapshot.id, TerminalSize { rows: 20, cols: 80 })
@@ -154,9 +154,9 @@ fn manager_rejects_resize_for_pipe_process() -> Result<(), Box<dyn std::error::E
 }
 
 #[test]
-fn manager_interrupts_background_process() -> Result<(), Box<dyn std::error::Error>> {
+fn manager_interrupts_managed_process() -> Result<(), Box<dyn std::error::Error>> {
     let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
-    let snapshot = manager.spawn_background(
+    let snapshot = manager.spawn_managed(
         &command(&["/bin/sh", "-c", "while true; do sleep 1; done"])?,
         WorkOrderId("wo-test".to_string()),
     )?;

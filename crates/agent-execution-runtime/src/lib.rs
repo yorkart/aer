@@ -28,10 +28,10 @@ use aer_process_runtime::LocalProcessRuntimeError;
 use aer_process_runtime::ManagedProcessEvent;
 use aer_process_runtime::ManagedProcessEventPayload;
 use aer_process_runtime::ManagedProcessMode;
+use aer_process_runtime::ManagedProcessOptions;
 use aer_process_runtime::ManagedProcessOutput;
 use aer_process_runtime::ManagedProcessSnapshot;
 use aer_process_runtime::ManagedProcessStatus;
-use aer_process_runtime::SpawnBackgroundOptions;
 use aer_process_runtime::TerminalSize;
 use aer_work_order::ApprovalRecord;
 use aer_work_order::CommandRequest;
@@ -117,8 +117,8 @@ impl AgentExecutionRuntime {
 
     pub fn spawn_process(
         &self,
-        request: BackgroundSpawnRequest,
-    ) -> Result<BackgroundSpawnSubmission, RuntimeError> {
+        request: ManagedSpawnRequest,
+    ) -> Result<ManagedSpawnSubmission, RuntimeError> {
         let work_order = self.store.create_with_sandbox_permissions(
             request.command,
             request.permission_snapshot.clone(),
@@ -139,7 +139,7 @@ impl AgentExecutionRuntime {
                     .clone()
                     .unwrap_or_else(|| "blocked by execution policy".to_string());
                 let work_order = self.store.deny(&work_order.id, reason)?;
-                Ok(BackgroundSpawnSubmission {
+                Ok(ManagedSpawnSubmission {
                     work_order,
                     assessment,
                     process: None,
@@ -151,7 +151,7 @@ impl AgentExecutionRuntime {
                     .clone()
                     .unwrap_or_else(|| "approval required by execution policy".to_string());
                 let work_order = self.store.request_approval(&work_order.id, reason)?;
-                Ok(BackgroundSpawnSubmission {
+                Ok(ManagedSpawnSubmission {
                     work_order,
                     assessment,
                     process: None,
@@ -159,7 +159,7 @@ impl AgentExecutionRuntime {
             }
             PolicyAssessmentDecision::Allow => {
                 self.store.start(&work_order.id)?;
-                let process = match self.process_manager.spawn_background_work_order(
+                let process = match self.process_manager.spawn_managed_work_order(
                     &work_order,
                     &assessment,
                     request.sandbox_permissions,
@@ -174,7 +174,7 @@ impl AgentExecutionRuntime {
                 self.store
                     .record_process_state(&work_order.id, process.id.clone(), "running")?;
                 let work_order = self.store.get(&work_order.id)?;
-                Ok(BackgroundSpawnSubmission {
+                Ok(ManagedSpawnSubmission {
                     work_order,
                     assessment,
                     process: Some(process),
@@ -186,8 +186,8 @@ impl AgentExecutionRuntime {
     pub fn run_approved_process(
         &self,
         id: &WorkOrderId,
-        options: SpawnBackgroundOptions,
-    ) -> Result<BackgroundSpawnSubmission, RuntimeError> {
+        options: ManagedProcessOptions,
+    ) -> Result<ManagedSpawnSubmission, RuntimeError> {
         let work_order = self.store.get(id)?;
         let assessment = PolicyAssessment {
             decision: PolicyAssessmentDecision::Allow,
@@ -197,7 +197,7 @@ impl AgentExecutionRuntime {
             bypass_sandbox: false,
         };
         self.store.start(&work_order.id)?;
-        let process = match self.process_manager.spawn_background_work_order(
+        let process = match self.process_manager.spawn_managed_work_order(
             &work_order,
             &assessment,
             work_order.sandbox_permissions,
@@ -212,7 +212,7 @@ impl AgentExecutionRuntime {
         self.store
             .record_process_state(&work_order.id, process.id.clone(), "running")?;
         let work_order = self.store.get(&work_order.id)?;
-        Ok(BackgroundSpawnSubmission {
+        Ok(ManagedSpawnSubmission {
             work_order,
             assessment,
             process: Some(process),
@@ -270,13 +270,13 @@ impl AgentExecutionRuntime {
         Ok(self.process_manager.list()?)
     }
 
-    pub fn list_background_terminals(&self) -> Result<Vec<BackgroundTerminalInfo>, RuntimeError> {
+    pub fn list_terminals(&self) -> Result<Vec<TerminalInfo>, RuntimeError> {
         Ok(self
             .process_manager
             .list()?
             .into_iter()
             .filter(|process| process.status == ManagedProcessStatus::Running)
-            .map(BackgroundTerminalInfo::from)
+            .map(TerminalInfo::from)
             .collect())
     }
 
@@ -340,26 +340,26 @@ fn process_event_sink(
 }
 
 #[derive(Debug, Clone)]
-pub struct BackgroundSpawnRequest {
+pub struct ManagedSpawnRequest {
     pub command: CommandRequest,
     pub permission_snapshot: PermissionProfileSnapshot,
     pub approval_mode: ApprovalMode,
     pub sandbox_permissions: SandboxPermissions,
-    pub options: SpawnBackgroundOptions,
+    pub options: ManagedProcessOptions,
 }
 
-impl BackgroundSpawnRequest {
+impl ManagedSpawnRequest {
     pub fn new(command: CommandRequest, permission_snapshot: PermissionProfileSnapshot) -> Self {
         Self {
             command,
             permission_snapshot,
             approval_mode: ApprovalMode::OnRequest,
             sandbox_permissions: SandboxPermissions::UseDefault,
-            options: SpawnBackgroundOptions::default(),
+            options: ManagedProcessOptions::default(),
         }
     }
 
-    pub fn with_options(mut self, options: SpawnBackgroundOptions) -> Self {
+    pub fn with_options(mut self, options: ManagedProcessOptions) -> Self {
         self.options = options;
         self
     }
@@ -376,14 +376,14 @@ impl BackgroundSpawnRequest {
 }
 
 #[derive(Debug, Clone)]
-pub struct BackgroundSpawnSubmission {
+pub struct ManagedSpawnSubmission {
     pub work_order: WorkOrder,
     pub assessment: PolicyAssessment,
     pub process: Option<ManagedProcessSnapshot>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
-pub struct BackgroundTerminalInfo {
+pub struct TerminalInfo {
     pub process_id: ProcessId,
     pub work_order_id: WorkOrderId,
     pub argv: Vec<String>,
@@ -392,7 +392,7 @@ pub struct BackgroundTerminalInfo {
     pub status: ManagedProcessStatus,
 }
 
-impl From<ManagedProcessSnapshot> for BackgroundTerminalInfo {
+impl From<ManagedProcessSnapshot> for TerminalInfo {
     fn from(snapshot: ManagedProcessSnapshot) -> Self {
         Self {
             process_id: snapshot.id,
@@ -434,11 +434,11 @@ pub mod prelude {
     pub use aer_process_runtime::ManagedProcessEvent;
     pub use aer_process_runtime::ManagedProcessEventPayload;
     pub use aer_process_runtime::ManagedProcessMode;
+    pub use aer_process_runtime::ManagedProcessOptions;
     pub use aer_process_runtime::ManagedProcessOutput;
     pub use aer_process_runtime::ManagedProcessSnapshot;
     pub use aer_process_runtime::ManagedProcessStatus;
     pub use aer_process_runtime::ProcessSignal;
-    pub use aer_process_runtime::SpawnBackgroundOptions;
     pub use aer_process_runtime::TerminalSize;
     pub use aer_work_order::ApprovalRecord;
     pub use aer_work_order::CommandRequest;
@@ -452,11 +452,11 @@ pub mod prelude {
     pub use codex_protocol::models::SandboxPermissions;
 
     pub use crate::AgentExecutionRuntime;
-    pub use crate::BackgroundSpawnRequest;
-    pub use crate::BackgroundSpawnSubmission;
-    pub use crate::BackgroundTerminalInfo;
+    pub use crate::ManagedSpawnRequest;
+    pub use crate::ManagedSpawnSubmission;
     pub use crate::RuntimeConfig;
     pub use crate::RuntimeError;
+    pub use crate::TerminalInfo;
 }
 
 #[cfg(test)]
@@ -509,15 +509,15 @@ mod tests {
     }
 
     #[test]
-    fn runtime_manages_background_pty_process() -> Result<(), RuntimeError> {
+    fn runtime_manages_pty_process() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
         let submission = runtime.spawn_process(
-            BackgroundSpawnRequest::new(
+            ManagedSpawnRequest::new(
                 command(&["/bin/sh"], ExecutionMode::Interactive)?,
                 PermissionProfileSnapshot::read_only(),
             )
             .with_approval_mode(ApprovalMode::Never)
-            .with_options(SpawnBackgroundOptions {
+            .with_options(ManagedProcessOptions {
                 mode: ManagedProcessMode::Pty,
                 terminal_size: TerminalSize { rows: 24, cols: 80 },
             }),
@@ -546,10 +546,10 @@ mod tests {
     }
 
     #[test]
-    fn runtime_records_background_process_output_events() -> Result<(), RuntimeError> {
+    fn runtime_records_process_output_events() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
         let submission = runtime.spawn_process(
-            BackgroundSpawnRequest::new(
+            ManagedSpawnRequest::new(
                 command(
                     &["/bin/sh", "-c", "printf event-facade"],
                     ExecutionMode::NonInteractive,
@@ -594,7 +594,7 @@ mod tests {
     fn runtime_lists_process_audit_records() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
         let submission = runtime.spawn_process(
-            BackgroundSpawnRequest::new(
+            ManagedSpawnRequest::new(
                 command(
                     &["/bin/sh", "-c", "printf audit-record"],
                     ExecutionMode::NonInteractive,
@@ -624,10 +624,10 @@ mod tests {
     }
 
     #[test]
-    fn runtime_interrupts_background_process() -> Result<(), RuntimeError> {
+    fn runtime_interrupts_managed_process() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
         let submission = runtime.spawn_process(
-            BackgroundSpawnRequest::new(
+            ManagedSpawnRequest::new(
                 command(
                     &["/bin/sh", "-c", "while true; do sleep 1; done"],
                     ExecutionMode::NonInteractive,
@@ -668,11 +668,11 @@ mod tests {
     }
 
     #[test]
-    fn runtime_lists_running_background_terminals() -> Result<(), RuntimeError> {
+    fn runtime_lists_running_terminals() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
-        assert!(runtime.list_background_terminals()?.is_empty());
+        assert!(runtime.list_terminals()?.is_empty());
         let submission = runtime.spawn_process(
-            BackgroundSpawnRequest::new(
+            ManagedSpawnRequest::new(
                 command(&["/bin/cat"], ExecutionMode::Interactive)?,
                 PermissionProfileSnapshot::read_only(),
             )
@@ -680,24 +680,24 @@ mod tests {
         )?;
         let process = submission.process.expect("process starts");
 
-        let terminals = runtime.list_background_terminals()?;
+        let terminals = runtime.list_terminals()?;
         assert_eq!(terminals.len(), 1);
         assert_eq!(terminals[0].process_id, process.id);
         assert_eq!(terminals[0].work_order_id, submission.work_order.id);
         assert_eq!(terminals[0].argv, ["/bin/cat"]);
 
         runtime.terminate_process(&process.id)?;
-        assert!(runtime.list_background_terminals()?.is_empty());
+        assert!(runtime.list_terminals()?.is_empty());
         Ok(())
     }
 
     #[test]
-    fn runtime_marks_work_order_failed_when_background_spawn_fails() -> Result<(), RuntimeError> {
+    fn runtime_marks_work_order_failed_when_process_spawn_fails() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
 
         let error = runtime
             .spawn_process(
-                BackgroundSpawnRequest::new(
+                ManagedSpawnRequest::new(
                     command(
                         &["/definitely/missing/aer-executable"],
                         ExecutionMode::NonInteractive,
@@ -836,7 +836,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_runs_approved_background_process() -> Result<(), Box<dyn std::error::Error>> {
+    fn runtime_runs_approved_process() -> Result<(), Box<dyn std::error::Error>> {
         let mut parser = PolicyParser::new();
         parser.parse(
             "test.rules",
@@ -848,9 +848,9 @@ mod tests {
             network_proxy: None,
         })?;
         let submission = runtime.spawn_process(
-            BackgroundSpawnRequest::new(
+            ManagedSpawnRequest::new(
                 command(
-                    &["/bin/echo", "approved-background"],
+                    &["/bin/echo", "approved-process"],
                     ExecutionMode::NonInteractive,
                 )?,
                 PermissionProfileSnapshot::read_only(),
@@ -861,23 +861,23 @@ mod tests {
         runtime.resolve_approval(
             &submission.work_order.id,
             ApprovalDecision::Approved,
-            Some("approved for background run".to_string()),
+            Some("approved for process run".to_string()),
         )?;
 
         let started = runtime
-            .run_approved_process(&submission.work_order.id, SpawnBackgroundOptions::default())?;
+            .run_approved_process(&submission.work_order.id, ManagedProcessOptions::default())?;
         let process = started.process.expect("approved process starts");
 
         let mut output = String::new();
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(50));
             output = runtime.read_process_output(&process.id)?.stdout;
-            if output.contains("approved-background") {
+            if output.contains("approved-process") {
                 break;
             }
         }
 
-        assert!(output.contains("approved-background"));
+        assert!(output.contains("approved-process"));
         Ok(())
     }
 }

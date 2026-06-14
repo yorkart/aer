@@ -95,7 +95,7 @@ impl ManagedProcessRecord {
     }
 }
 
-pub(crate) fn spawn_background_watchers(
+pub(crate) fn spawn_managed_process_watchers(
     handle: tokio::runtime::Handle,
     state: Arc<Mutex<ProcessManagerState>>,
     process_id: ProcessId,

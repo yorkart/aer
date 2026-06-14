@@ -30,7 +30,7 @@ pub use aer_work_order::PermissionProfileSnapshot;
 pub use aer_work_order::ProcessAuditRecord;
 pub use aer_work_order::WorkOrder;
 pub use aer_work_order::WorkOrderStoreSnapshot;
-pub use agent_execution_runtime::BackgroundTerminalInfo;
+pub use agent_execution_runtime::TerminalInfo;
 
 pub use adapter::RuntimeProtocolAdapter;
 pub use requests::ExecCommandRequest;
@@ -47,8 +47,8 @@ pub use requests::WriteStdinRequest;
 pub use responses::AckResponse;
 pub use responses::ApprovalRecordsResponse;
 pub use responses::ExecCommandResponse;
-pub use responses::ListBackgroundTerminalsResponse;
 pub use responses::ListProcessesResponse;
+pub use responses::ListTerminalsResponse;
 pub use responses::ListWorkOrdersResponse;
 pub use responses::ProcessAuditRecordsResponse;
 pub use responses::ProcessOutputResponse;

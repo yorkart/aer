@@ -132,7 +132,7 @@ mod unix {
     use aer_protocol::WriteStdinRequest;
 
     #[test]
-    fn command_approval_and_background_process_flow() -> Result<(), Box<dyn std::error::Error>> {
+    fn command_approval_and_process_flow() -> Result<(), Box<dyn std::error::Error>> {
         let tempdir = tempfile::tempdir()?;
         let cwd = AbsolutePathBuf::try_from(tempdir.path().to_path_buf())?;
         let mut agent = MockAgentSession::new(cwd)?;
@@ -234,14 +234,14 @@ mod unix {
                     &[
                         "/bin/sh",
                         "-c",
-                        "read line; printf \"background:%s\" \"$line\"",
+                        "read line; printf \"process:%s\" \"$line\"",
                     ],
                     ApprovalMode::Never,
                 ),
             )],
         )?;
         let spawned: SpawnProcessResponse = serde_json::from_value(process_results[0].clone())?;
-        let process = spawned.process.expect("background process is spawned");
+        let process = spawned.process.expect("managed process is spawned");
 
         let stdin_results = agent.run_turn(
             "turn-4",
@@ -297,7 +297,7 @@ mod unix {
                 serde_json::from_value(turn_results[1].clone())?;
             let current_audit: ProcessAuditRecordsResponse =
                 serde_json::from_value(turn_results[2].clone())?;
-            if output.contains("background:tool-input")
+            if output.contains("process:tool-input")
                 && current_work_order.work_order.status == WorkOrderStatus::Completed
                 && current_audit
                     .records
@@ -312,19 +312,19 @@ mod unix {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
 
-        assert!(output.contains("background:tool-input"));
-        let work_order = work_order.expect("background work order should complete");
+        assert!(output.contains("process:tool-input"));
+        let work_order = work_order.expect("process work order should complete");
         assert_eq!(work_order.work_order.status, WorkOrderStatus::Completed);
-        let audit = audit.expect("background process audit should be available");
+        let audit = audit.expect("process audit should be available");
         assert_eq!(audit.records.len(), 1);
-        assert!(audit.records[0].stdout.contains("background:tool-input"));
+        assert!(audit.records[0].stdout.contains("process:tool-input"));
         assert_eq!(audit.records[0].exit_code, Some(0));
         assert_eq!(audit.records[0].last_state.as_deref(), Some("exited:0"));
         Ok(())
     }
 
     #[test]
-    fn approved_background_process_flow() -> Result<(), Box<dyn std::error::Error>> {
+    fn approved_process_flow() -> Result<(), Box<dyn std::error::Error>> {
         let tempdir = tempfile::tempdir()?;
         let cwd = AbsolutePathBuf::try_from(tempdir.path().to_path_buf())?;
         let mut agent = MockAgentSession::new(cwd)?;
@@ -407,7 +407,7 @@ mod unix {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(output.contains("approved-bg"));
-        let work_order = work_order.expect("approved background work order should complete");
+        let work_order = work_order.expect("approved process work order should complete");
         assert_eq!(work_order.work_order.status, WorkOrderStatus::Completed);
         Ok(())
     }

@@ -34,12 +34,12 @@ pub enum ManagedProcessMode {
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub struct SpawnBackgroundOptions {
+pub struct ManagedProcessOptions {
     pub mode: ManagedProcessMode,
     pub terminal_size: TerminalSize,
 }
 
-impl Default for SpawnBackgroundOptions {
+impl Default for ManagedProcessOptions {
     fn default() -> Self {
         Self {
             mode: ManagedProcessMode::Pipe,

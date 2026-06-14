@@ -1,12 +1,12 @@
 use aer_exec_policy::ApprovalMode;
 use aer_execution_orchestrator::ExecutionRequest;
 use aer_process_runtime::ManagedProcessMode;
-use aer_process_runtime::SpawnBackgroundOptions;
+use aer_process_runtime::ManagedProcessOptions;
 use aer_process_runtime::TerminalSize;
 use aer_work_order::CommandRequest;
 use aer_work_order::PermissionProfileSnapshot;
 use aer_work_order::WorkOrderStoreSnapshot;
-use agent_execution_runtime::BackgroundSpawnRequest;
+use agent_execution_runtime::ManagedSpawnRequest;
 use codex_protocol::models::SandboxPermissions;
 use serde::Deserialize;
 use serde::Serialize;
@@ -66,7 +66,7 @@ impl SpawnProcessRequest {
     }
 }
 
-impl From<SpawnProcessRequest> for BackgroundSpawnRequest {
+impl From<SpawnProcessRequest> for ManagedSpawnRequest {
     fn from(value: SpawnProcessRequest) -> Self {
         Self {
             command: value.command,
@@ -93,7 +93,7 @@ impl Default for ProcessSpawnOptions {
     }
 }
 
-impl From<ProcessSpawnOptions> for SpawnBackgroundOptions {
+impl From<ProcessSpawnOptions> for ManagedProcessOptions {
     fn from(value: ProcessSpawnOptions) -> Self {
         Self {
             mode: value.mode,
