@@ -79,10 +79,17 @@ PermissionProfileSnapshot {
 }
 ```
 
+## AER-Owned Crates
+
+- `crates/aer-events`: stable execution-kernel event payloads that are not tied
+  to any Codex UI/session protocol.
+- `crates/aer-work-order`: immutable request snapshots, status machine, audit events,
+  approval records, process records, and terminal results.
+- `crates/agent-execution-kernel`: small facade crate that re-exports the
+  current AER-owned API and the permission profile surface.
+
 ## AER-Owned Crates To Add Next
 
-- `aer-work-order`: immutable request snapshots, status machine, audit events,
-  approval records, process records, and terminal results.
 - `aer-execution-orchestrator`: adapter that composes permission profiles,
   shell parsing, exec policy, sandboxing, network approval, and process runtime.
 - `aer-process-runtime`: adapted from `codex-rs/core/src/unified_exec`, replacing

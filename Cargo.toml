@@ -1,5 +1,8 @@
 [workspace]
 members = [
+    "crates/aer-events",
+    "crates/aer-work-order",
+    "crates/agent-execution-kernel",
     "crates/codex-execpolicy",
     "crates/codex-network-proxy",
     "crates/codex-process-hardening",
@@ -20,6 +23,9 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
+aer-events = { path = "crates/aer-events" }
+aer-work-order = { path = "crates/aer-work-order" }
+agent-execution-kernel = { path = "crates/agent-execution-kernel" }
 anyhow = "1"
 base64 = "0.22.1"
 clap = "4"

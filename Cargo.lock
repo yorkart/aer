@@ -13,6 +13,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "aer-events"
+version = "0.0.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "aer-work-order"
+version = "0.0.0"
+dependencies = [
+ "aer-events",
+ "codex-permission-profile",
+ "codex-utils-absolute-path",
+ "serde",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "agent-execution-kernel"
+version = "0.0.0"
+dependencies = [
+ "aer-events",
+ "aer-work-order",
+ "codex-permission-profile",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"

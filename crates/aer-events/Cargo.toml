@@ -1,0 +1,17 @@
+[package]
+name = "aer-events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Stable execution-kernel event protocol for AER."
+
+[lib]
+name = "aer_events"
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }

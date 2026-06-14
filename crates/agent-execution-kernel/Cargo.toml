@@ -1,0 +1,19 @@
+[package]
+name = "agent-execution-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Facade crate for the AER agent execution kernel."
+
+[lib]
+name = "agent_execution_kernel"
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+aer-events = { workspace = true }
+aer-work-order = { workspace = true }
+codex-protocol = { workspace = true }

@@ -1,0 +1,566 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::Mutex;
+
+use aer_events::ApprovalDecision;
+use aer_events::EventId;
+use aer_events::KernelEvent;
+use aer_events::KernelEventPayload;
+pub use aer_events::WorkOrderId;
+use aer_events::unix_timestamp_ms;
+use codex_protocol::models::ActivePermissionProfile;
+use codex_protocol::models::AdditionalPermissionProfile;
+use codex_protocol::models::PermissionProfile;
+use codex_utils_absolute_path::AbsolutePathBuf;
+use serde::Deserialize;
+use serde::Serialize;
+use thiserror::Error;
+
+#[derive(Debug, Clone, Eq, Hash, PartialEq, Serialize, Deserialize)]
+pub struct SessionId(pub String);
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PermissionProfileSnapshot {
+    pub active: ActivePermissionProfile,
+    pub effective: PermissionProfile,
+    #[serde(default, skip_serializing_if = "AdditionalPermissionProfile::is_empty")]
+    pub additional: AdditionalPermissionProfile,
+}
+
+impl PermissionProfileSnapshot {
+    pub fn new(active: ActivePermissionProfile, effective: PermissionProfile) -> Self {
+        Self {
+            active,
+            effective,
+            additional: AdditionalPermissionProfile::default(),
+        }
+    }
+
+    pub fn read_only() -> Self {
+        Self::new(
+            ActivePermissionProfile::read_only(),
+            PermissionProfile::read_only(),
+        )
+    }
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CommandRequest {
+    pub session_id: SessionId,
+    pub cwd: AbsolutePathBuf,
+    pub argv: Vec<String>,
+    pub execution_mode: ExecutionMode,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+}
+
+impl CommandRequest {
+    pub fn new(
+        session_id: impl Into<String>,
+        cwd: AbsolutePathBuf,
+        argv: Vec<String>,
+        execution_mode: ExecutionMode,
+    ) -> Self {
+        Self {
+            session_id: SessionId(session_id.into()),
+            cwd,
+            argv,
+            execution_mode,
+            env: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionMode {
+    NonInteractive,
+    Interactive,
+}
+
+#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkOrderStatus {
+    Created,
+    AwaitingApproval,
+    Approved,
+    Running,
+    Completed,
+    Denied,
+    Cancelled,
+    Failed,
+}
+
+impl WorkOrderStatus {
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::Completed | Self::Denied | Self::Cancelled | Self::Failed
+        )
+    }
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkOrder {
+    pub id: WorkOrderId,
+    pub request: CommandRequest,
+    pub permission_snapshot: PermissionProfileSnapshot,
+    pub status: WorkOrderStatus,
+    pub created_at_ms: u128,
+    pub updated_at_ms: u128,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ApprovalRecord {
+    pub work_order_id: WorkOrderId,
+    pub decision: ApprovalDecision,
+    pub reason: Option<String>,
+    pub created_at_ms: u128,
+}
+
+#[derive(Debug, Error)]
+pub enum WorkOrderError {
+    #[error("work order not found: {0}")]
+    NotFound(String),
+    #[error("work order is already terminal: {0:?}")]
+    Terminal(WorkOrderStatus),
+    #[error("invalid work-order transition from {from:?} to {to:?}")]
+    InvalidTransition {
+        from: WorkOrderStatus,
+        to: WorkOrderStatus,
+    },
+    #[error("work-order store mutex was poisoned")]
+    StorePoisoned,
+    #[error("command request argv cannot be empty")]
+    EmptyCommand,
+}
+
+#[derive(Debug, Default)]
+struct StoreState {
+    next_work_order: u64,
+    next_event: u64,
+    work_orders: BTreeMap<String, WorkOrder>,
+    events: BTreeMap<String, Vec<KernelEvent>>,
+    approvals: BTreeMap<String, Vec<ApprovalRecord>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryWorkOrderStore {
+    state: Arc<Mutex<StoreState>>,
+}
+
+impl InMemoryWorkOrderStore {
+    pub fn create(
+        &self,
+        request: CommandRequest,
+        permission_snapshot: PermissionProfileSnapshot,
+    ) -> Result<WorkOrder, WorkOrderError> {
+        if request.argv.is_empty() {
+            return Err(WorkOrderError::EmptyCommand);
+        }
+
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        state.next_work_order += 1;
+        let id = WorkOrderId(format!("wo-{}", state.next_work_order));
+        let now = unix_timestamp_ms();
+        let work_order = WorkOrder {
+            id: id.clone(),
+            request,
+            permission_snapshot,
+            status: WorkOrderStatus::Created,
+            created_at_ms: now,
+            updated_at_ms: now,
+        };
+        state.work_orders.insert(id.0.clone(), work_order.clone());
+        Self::push_event_locked(
+            &mut state,
+            &id,
+            KernelEventPayload::Begin {
+                status: WorkOrderStatus::Created.as_str().to_string(),
+            },
+        );
+        Ok(work_order)
+    }
+
+    pub fn get(&self, id: &WorkOrderId) -> Result<WorkOrder, WorkOrderError> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        state
+            .work_orders
+            .get(&id.0)
+            .cloned()
+            .ok_or_else(|| WorkOrderError::NotFound(id.0.clone()))
+    }
+
+    pub fn list(&self) -> Result<Vec<WorkOrder>, WorkOrderError> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        Ok(state.work_orders.values().cloned().collect())
+    }
+
+    pub fn events(&self, id: &WorkOrderId) -> Result<Vec<KernelEvent>, WorkOrderError> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        if !state.work_orders.contains_key(&id.0) {
+            return Err(WorkOrderError::NotFound(id.0.clone()));
+        }
+        Ok(state.events.get(&id.0).cloned().unwrap_or_default())
+    }
+
+    pub fn approval_records(
+        &self,
+        id: &WorkOrderId,
+    ) -> Result<Vec<ApprovalRecord>, WorkOrderError> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        if !state.work_orders.contains_key(&id.0) {
+            return Err(WorkOrderError::NotFound(id.0.clone()));
+        }
+        Ok(state.approvals.get(&id.0).cloned().unwrap_or_default())
+    }
+
+    pub fn request_approval(
+        &self,
+        id: &WorkOrderId,
+        reason: impl Into<String>,
+    ) -> Result<WorkOrder, WorkOrderError> {
+        self.transition(
+            id,
+            WorkOrderStatus::AwaitingApproval,
+            KernelEventPayload::ApprovalRequested {
+                reason: reason.into(),
+            },
+        )
+    }
+
+    pub fn resolve_approval(
+        &self,
+        id: &WorkOrderId,
+        decision: ApprovalDecision,
+        reason: Option<String>,
+    ) -> Result<WorkOrder, WorkOrderError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        let current = state
+            .work_orders
+            .get(id.0.as_str())
+            .ok_or_else(|| WorkOrderError::NotFound(id.0.clone()))?
+            .status;
+        if current.is_terminal() {
+            return Err(WorkOrderError::Terminal(current));
+        }
+        if current != WorkOrderStatus::AwaitingApproval {
+            return Err(WorkOrderError::InvalidTransition {
+                from: current,
+                to: WorkOrderStatus::Approved,
+            });
+        }
+
+        let target = match decision {
+            ApprovalDecision::Approved => WorkOrderStatus::Approved,
+            ApprovalDecision::Denied => WorkOrderStatus::Denied,
+        };
+        let now = unix_timestamp_ms();
+        let record = ApprovalRecord {
+            work_order_id: id.clone(),
+            decision,
+            reason: reason.clone(),
+            created_at_ms: now,
+        };
+        state
+            .approvals
+            .entry(id.0.clone())
+            .or_default()
+            .push(record);
+        let work_order = Self::set_status_locked(&mut state, id, target)?;
+        Self::push_event_locked(
+            &mut state,
+            id,
+            KernelEventPayload::ApprovalResolved { decision, reason },
+        );
+        if target == WorkOrderStatus::Denied {
+            Self::push_event_locked(
+                &mut state,
+                id,
+                KernelEventPayload::Denied {
+                    reason: "approval denied".to_string(),
+                },
+            );
+            Self::push_event_locked(
+                &mut state,
+                id,
+                KernelEventPayload::End {
+                    status: target.as_str().to_string(),
+                    message: Some("approval denied".to_string()),
+                },
+            );
+        }
+        Ok(work_order)
+    }
+
+    pub fn start(&self, id: &WorkOrderId) -> Result<WorkOrder, WorkOrderError> {
+        self.transition(
+            id,
+            WorkOrderStatus::Running,
+            KernelEventPayload::ProcessState {
+                process_id: aer_events::ProcessId(format!("proc-{}", id.0)),
+                state: "running".to_string(),
+            },
+        )
+    }
+
+    pub fn complete(
+        &self,
+        id: &WorkOrderId,
+        message: Option<String>,
+    ) -> Result<WorkOrder, WorkOrderError> {
+        self.transition(
+            id,
+            WorkOrderStatus::Completed,
+            KernelEventPayload::End {
+                status: WorkOrderStatus::Completed.as_str().to_string(),
+                message,
+            },
+        )
+    }
+
+    pub fn fail(
+        &self,
+        id: &WorkOrderId,
+        message: Option<String>,
+    ) -> Result<WorkOrder, WorkOrderError> {
+        self.transition(
+            id,
+            WorkOrderStatus::Failed,
+            KernelEventPayload::End {
+                status: WorkOrderStatus::Failed.as_str().to_string(),
+                message,
+            },
+        )
+    }
+
+    pub fn cancel(
+        &self,
+        id: &WorkOrderId,
+        reason: Option<String>,
+    ) -> Result<WorkOrder, WorkOrderError> {
+        self.transition(
+            id,
+            WorkOrderStatus::Cancelled,
+            KernelEventPayload::Cancelled { reason },
+        )
+    }
+
+    fn transition(
+        &self,
+        id: &WorkOrderId,
+        to: WorkOrderStatus,
+        payload: KernelEventPayload,
+    ) -> Result<WorkOrder, WorkOrderError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        let work_order = Self::set_status_locked(&mut state, id, to)?;
+        Self::push_event_locked(&mut state, id, payload);
+        Ok(work_order)
+    }
+
+    fn set_status_locked(
+        state: &mut StoreState,
+        id: &WorkOrderId,
+        to: WorkOrderStatus,
+    ) -> Result<WorkOrder, WorkOrderError> {
+        let work_order = state
+            .work_orders
+            .get_mut(&id.0)
+            .ok_or_else(|| WorkOrderError::NotFound(id.0.clone()))?;
+        let from = work_order.status;
+        validate_transition(from, to)?;
+        work_order.status = to;
+        work_order.updated_at_ms = unix_timestamp_ms();
+        Ok(work_order.clone())
+    }
+
+    fn push_event_locked(state: &mut StoreState, id: &WorkOrderId, payload: KernelEventPayload) {
+        state.next_event += 1;
+        let sequence = state.next_event;
+        let event = KernelEvent {
+            id: EventId(format!("evt-{sequence}")),
+            sequence,
+            timestamp_ms: unix_timestamp_ms(),
+            work_order_id: Some(id.clone()),
+            payload,
+        };
+        state.events.entry(id.0.clone()).or_default().push(event);
+    }
+}
+
+fn validate_transition(from: WorkOrderStatus, to: WorkOrderStatus) -> Result<(), WorkOrderError> {
+    if from.is_terminal() {
+        return Err(WorkOrderError::Terminal(from));
+    }
+
+    let allowed = matches!(
+        (from, to),
+        (WorkOrderStatus::Created, WorkOrderStatus::AwaitingApproval)
+            | (WorkOrderStatus::Created, WorkOrderStatus::Running)
+            | (WorkOrderStatus::Created, WorkOrderStatus::Cancelled)
+            | (WorkOrderStatus::Created, WorkOrderStatus::Failed)
+            | (WorkOrderStatus::AwaitingApproval, WorkOrderStatus::Approved)
+            | (WorkOrderStatus::AwaitingApproval, WorkOrderStatus::Denied)
+            | (
+                WorkOrderStatus::AwaitingApproval,
+                WorkOrderStatus::Cancelled
+            )
+            | (WorkOrderStatus::Approved, WorkOrderStatus::Running)
+            | (WorkOrderStatus::Approved, WorkOrderStatus::Cancelled)
+            | (WorkOrderStatus::Approved, WorkOrderStatus::Failed)
+            | (WorkOrderStatus::Running, WorkOrderStatus::Completed)
+            | (WorkOrderStatus::Running, WorkOrderStatus::Cancelled)
+            | (WorkOrderStatus::Running, WorkOrderStatus::Failed)
+    );
+
+    if allowed {
+        Ok(())
+    } else {
+        Err(WorkOrderError::InvalidTransition { from, to })
+    }
+}
+
+impl WorkOrderStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Created => "created",
+            Self::AwaitingApproval => "awaiting_approval",
+            Self::Approved => "approved",
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Denied => "denied",
+            Self::Cancelled => "cancelled",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aer_events::KernelEventPayload;
+    use codex_utils_absolute_path::AbsolutePathBuf;
+
+    fn request() -> Result<CommandRequest, Box<dyn std::error::Error>> {
+        Ok(CommandRequest::new(
+            "session-1",
+            AbsolutePathBuf::try_from(std::env::current_dir()?)?,
+            vec!["echo".to_string(), "hello".to_string()],
+            ExecutionMode::NonInteractive,
+        ))
+    }
+
+    #[test]
+    fn create_stores_immutable_request_snapshot_and_begin_event()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let store = InMemoryWorkOrderStore::default();
+        let work_order = store.create(request()?, PermissionProfileSnapshot::read_only())?;
+
+        assert_eq!(work_order.status, WorkOrderStatus::Created);
+        assert_eq!(work_order.request.argv, ["echo", "hello"]);
+
+        let events = store.events(&work_order.id)?;
+        assert_eq!(events.len(), 1);
+        assert!(matches!(
+            events[0].payload,
+            KernelEventPayload::Begin { .. }
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn approval_flow_records_decision_and_events() -> Result<(), Box<dyn std::error::Error>> {
+        let store = InMemoryWorkOrderStore::default();
+        let work_order = store.create(request()?, PermissionProfileSnapshot::read_only())?;
+
+        let awaiting = store.request_approval(&work_order.id, "needs write access")?;
+        assert_eq!(awaiting.status, WorkOrderStatus::AwaitingApproval);
+
+        let approved = store.resolve_approval(&work_order.id, ApprovalDecision::Approved, None)?;
+        assert_eq!(approved.status, WorkOrderStatus::Approved);
+
+        let approvals = store.approval_records(&work_order.id)?;
+        assert_eq!(approvals.len(), 1);
+        assert_eq!(approvals[0].decision, ApprovalDecision::Approved);
+
+        let events = store.events(&work_order.id)?;
+        assert_eq!(events.len(), 3);
+        assert!(matches!(
+            events[1].payload,
+            KernelEventPayload::ApprovalRequested { .. }
+        ));
+        assert!(matches!(
+            events[2].payload,
+            KernelEventPayload::ApprovalResolved { .. }
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn denied_approval_is_terminal() -> Result<(), Box<dyn std::error::Error>> {
+        let store = InMemoryWorkOrderStore::default();
+        let work_order = store.create(request()?, PermissionProfileSnapshot::read_only())?;
+        store.request_approval(&work_order.id, "dangerous command")?;
+
+        let denied = store.resolve_approval(
+            &work_order.id,
+            ApprovalDecision::Denied,
+            Some("not allowed".to_string()),
+        )?;
+        assert_eq!(denied.status, WorkOrderStatus::Denied);
+
+        let err = store.start(&work_order.id).err();
+        assert!(matches!(err, Some(WorkOrderError::Terminal(_))));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_transition_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
+        let store = InMemoryWorkOrderStore::default();
+        let work_order = store.create(request()?, PermissionProfileSnapshot::read_only())?;
+
+        let err = store.complete(&work_order.id, None).err();
+        assert!(matches!(
+            err,
+            Some(WorkOrderError::InvalidTransition {
+                from: WorkOrderStatus::Created,
+                to: WorkOrderStatus::Completed,
+            })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn empty_command_is_rejected() -> Result<(), Box<dyn std::error::Error>> {
+        let store = InMemoryWorkOrderStore::default();
+        let mut request = request()?;
+        request.argv.clear();
+
+        let err = store
+            .create(request, PermissionProfileSnapshot::read_only())
+            .err();
+        assert!(matches!(err, Some(WorkOrderError::EmptyCommand)));
+        Ok(())
+    }
+}
