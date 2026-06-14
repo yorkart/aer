@@ -124,6 +124,19 @@ pub struct ApprovalRecord {
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProcessAuditRecord {
+    pub work_order_id: WorkOrderId,
+    pub process_id: ProcessId,
+    pub last_state: Option<String>,
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stdout: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stderr: String,
+    pub output_delta_count: u64,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkOrderAuditTrail {
     pub work_order: WorkOrder,
     pub events: Vec<KernelEvent>,
@@ -361,6 +374,29 @@ impl InMemoryWorkOrderStore {
         Ok(state.approvals.get(&id.0).cloned().unwrap_or_default())
     }
 
+    pub fn process_records(
+        &self,
+        id: &WorkOrderId,
+    ) -> Result<Vec<ProcessAuditRecord>, WorkOrderError> {
+        let events = self.events(id)?;
+        Ok(process_records_from_events(id, &events))
+    }
+
+    pub fn list_process_records(&self) -> Result<Vec<ProcessAuditRecord>, WorkOrderError> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        let mut records = Vec::new();
+        for (key, events) in &state.events {
+            let id = WorkOrderId(key.clone());
+            if state.work_orders.contains_key(key) {
+                records.extend(process_records_from_events(&id, events));
+            }
+        }
+        Ok(records)
+    }
+
     pub fn request_approval(
         &self,
         id: &WorkOrderId,
@@ -446,9 +482,8 @@ impl InMemoryWorkOrderStore {
         self.transition(
             id,
             WorkOrderStatus::Running,
-            KernelEventPayload::ProcessState {
-                process_id: aer_events::ProcessId(format!("proc-{}", id.0)),
-                state: "running".to_string(),
+            KernelEventPayload::StatusChanged {
+                status: WorkOrderStatus::Running.as_str().to_string(),
             },
         )
     }
@@ -661,6 +696,61 @@ fn parse_prefixed_u64(value: &str, prefix: &str) -> Option<u64> {
     value.strip_prefix(prefix)?.parse().ok()
 }
 
+fn process_records_from_events(
+    id: &WorkOrderId,
+    events: &[KernelEvent],
+) -> Vec<ProcessAuditRecord> {
+    let mut records = BTreeMap::<String, ProcessAuditRecord>::new();
+    for event in events {
+        match &event.payload {
+            KernelEventPayload::ProcessState { process_id, state } => {
+                let record =
+                    records
+                        .entry(process_id.0.clone())
+                        .or_insert_with(|| ProcessAuditRecord {
+                            work_order_id: id.clone(),
+                            process_id: process_id.clone(),
+                            last_state: None,
+                            exit_code: None,
+                            stdout: String::new(),
+                            stderr: String::new(),
+                            output_delta_count: 0,
+                        });
+                record.last_state = Some(state.clone());
+                record.exit_code = state
+                    .strip_prefix("exited:")
+                    .and_then(|exit_code| exit_code.parse().ok())
+                    .or(record.exit_code);
+            }
+            KernelEventPayload::OutputDelta {
+                process_id,
+                stream,
+                text,
+            } => {
+                let record =
+                    records
+                        .entry(process_id.0.clone())
+                        .or_insert_with(|| ProcessAuditRecord {
+                            work_order_id: id.clone(),
+                            process_id: process_id.clone(),
+                            last_state: None,
+                            exit_code: None,
+                            stdout: String::new(),
+                            stderr: String::new(),
+                            output_delta_count: 0,
+                        });
+                match stream {
+                    OutputStream::Stdout => record.stdout.push_str(text),
+                    OutputStream::Stderr => record.stderr.push_str(text),
+                }
+                record.output_delta_count += 1;
+            }
+            _ => {}
+        }
+    }
+    records.into_values().collect()
+}
+
 fn validate_transition(from: WorkOrderStatus, to: WorkOrderStatus) -> Result<(), WorkOrderError> {
     if from.is_terminal() {
         return Err(WorkOrderError::Terminal(from));
@@ -803,6 +893,39 @@ mod tests {
     }
 
     #[test]
+    fn process_records_are_derived_from_events() -> Result<(), Box<dyn std::error::Error>> {
+        let store = InMemoryWorkOrderStore::default();
+        let work_order = store.create(request()?, PermissionProfileSnapshot::read_only())?;
+        store.start(&work_order.id)?;
+        let process_id = aer_events::ProcessId("proc-test".to_string());
+
+        store.record_output_delta(
+            &work_order.id,
+            process_id.clone(),
+            aer_events::OutputStream::Stdout,
+            "hello",
+        )?;
+        store.record_output_delta(
+            &work_order.id,
+            process_id.clone(),
+            aer_events::OutputStream::Stderr,
+            "warn",
+        )?;
+        store.finish_running_process(&work_order.id, process_id.clone(), 7)?;
+
+        let records = store.process_records(&work_order.id)?;
+
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].process_id, process_id);
+        assert_eq!(records[0].last_state.as_deref(), Some("exited:7"));
+        assert_eq!(records[0].exit_code, Some(7));
+        assert_eq!(records[0].stdout, "hello");
+        assert_eq!(records[0].stderr, "warn");
+        assert_eq!(records[0].output_delta_count, 2);
+        Ok(())
+    }
+
+    #[test]
     fn snapshot_round_trips_work_orders_events_and_approvals()
     -> Result<(), Box<dyn std::error::Error>> {
         let store = InMemoryWorkOrderStore::default();
@@ -841,6 +964,30 @@ mod tests {
             "event work_order_id mismatch for {}",
             work_order.id.0
         )));
+        Ok(())
+    }
+
+    #[test]
+    fn restored_snapshot_preserves_process_records() -> Result<(), Box<dyn std::error::Error>> {
+        let store = InMemoryWorkOrderStore::default();
+        let work_order = store.create(request()?, PermissionProfileSnapshot::read_only())?;
+        let process_id = aer_events::ProcessId("proc-test".to_string());
+        store.start(&work_order.id)?;
+        store.record_output_delta(
+            &work_order.id,
+            process_id.clone(),
+            aer_events::OutputStream::Stdout,
+            "persisted",
+        )?;
+        store.finish_running_process(&work_order.id, process_id, 0)?;
+
+        let restored = InMemoryWorkOrderStore::from_snapshot(store.snapshot()?)?;
+        let records = restored.process_records(&work_order.id)?;
+
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].stdout, "persisted");
+        assert_eq!(records[0].exit_code, Some(0));
+        assert_eq!(restored.list_process_records()?.len(), 1);
         Ok(())
     }
 

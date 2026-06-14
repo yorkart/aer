@@ -15,6 +15,7 @@ use aer_process_runtime::TerminalSize;
 pub use aer_work_order::ApprovalRecord;
 pub use aer_work_order::CommandRequest;
 pub use aer_work_order::PermissionProfileSnapshot;
+pub use aer_work_order::ProcessAuditRecord;
 pub use aer_work_order::WorkOrder;
 pub use aer_work_order::WorkOrderStoreSnapshot;
 use agent_execution_kernel::BackgroundSpawnRequest;
@@ -261,6 +262,11 @@ pub struct ApprovalRecordsResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessAuditRecordsResponse {
+    pub records: Vec<ProcessAuditRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResolveApprovalResponse {
     pub work_order: WorkOrder,
 }
@@ -444,6 +450,23 @@ impl<'a> KernelProtocolAdapter<'a> {
         })
     }
 
+    pub fn work_order_process_records(
+        &self,
+        request: WorkOrderIdRequest,
+    ) -> Result<ProcessAuditRecordsResponse, KernelError> {
+        Ok(ProcessAuditRecordsResponse {
+            records: self
+                .kernel
+                .work_order_process_records(&request.work_order_id)?,
+        })
+    }
+
+    pub fn list_process_records(&self) -> Result<ProcessAuditRecordsResponse, KernelError> {
+        Ok(ProcessAuditRecordsResponse {
+            records: self.kernel.list_process_records()?,
+        })
+    }
+
     pub fn resolve_approval(
         &self,
         request: ResolveApprovalRequest,
@@ -556,6 +579,30 @@ mod tests {
     }
 
     #[test]
+    fn process_audit_records_response_round_trips_through_json()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let record = ProcessAuditRecord {
+            work_order_id: WorkOrderId("wo-1".to_string()),
+            process_id: ProcessId("proc-1".to_string()),
+            last_state: Some("exited:0".to_string()),
+            exit_code: Some(0),
+            stdout: "ok".to_string(),
+            stderr: String::new(),
+            output_delta_count: 1,
+        };
+        let response = ProcessAuditRecordsResponse {
+            records: vec![record],
+        };
+
+        let encoded = serde_json::to_string(&response)?;
+        let decoded: ProcessAuditRecordsResponse = serde_json::from_str(&encoded)?;
+
+        assert_eq!(decoded.records.len(), 1);
+        assert_eq!(decoded.records[0].stdout, "ok");
+        Ok(())
+    }
+
+    #[test]
     fn adapter_executes_command_request() -> Result<(), KernelError> {
         let kernel = Kernel::default_local()?;
         let adapter = KernelProtocolAdapter::new(&kernel);
@@ -649,6 +696,40 @@ mod tests {
 
         assert_eq!(ack, AckResponse::OK);
         assert_eq!(fetched.work_order.id, created.work_order.id);
+        Ok(())
+    }
+
+    #[test]
+    fn adapter_returns_process_audit_records() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        let pending = kernel
+            .store()
+            .create(command(), PermissionProfileSnapshot::read_only())?;
+        kernel.store().start(&pending.id)?;
+        let process_id = ProcessId("proc-protocol".to_string());
+        kernel.store().record_output_delta(
+            &pending.id,
+            process_id.clone(),
+            aer_events::OutputStream::Stdout,
+            "protocol-output",
+        )?;
+        kernel
+            .store()
+            .finish_running_process(&pending.id, process_id, 0)?;
+        let adapter = KernelProtocolAdapter::new(&kernel);
+
+        let scoped = adapter.work_order_process_records(WorkOrderIdRequest {
+            work_order_id: pending.id,
+        })?;
+        let listed = adapter.list_process_records()?;
+
+        let record = scoped
+            .records
+            .iter()
+            .find(|record| record.stdout == "protocol-output")
+            .expect("target process audit record is present");
+        assert_eq!(record.exit_code, Some(0));
+        assert_eq!(listed.records.len(), scoped.records.len());
         Ok(())
     }
 

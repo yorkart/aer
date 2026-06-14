@@ -25,6 +25,9 @@ pub enum KernelEventPayload {
     Begin {
         status: String,
     },
+    StatusChanged {
+        status: String,
+    },
     ApprovalRequested {
         reason: String,
     },

@@ -36,6 +36,7 @@ use aer_work_order::ApprovalRecord;
 use aer_work_order::CommandRequest;
 use aer_work_order::InMemoryWorkOrderStore;
 use aer_work_order::PermissionProfileSnapshot;
+use aer_work_order::ProcessAuditRecord;
 use aer_work_order::WorkOrder;
 use aer_work_order::WorkOrderError;
 use aer_work_order::WorkOrderStoreSnapshot;
@@ -244,6 +245,17 @@ impl Kernel {
         Ok(self.store.approval_records(id)?)
     }
 
+    pub fn work_order_process_records(
+        &self,
+        id: &WorkOrderId,
+    ) -> Result<Vec<ProcessAuditRecord>, KernelError> {
+        Ok(self.store.process_records(id)?)
+    }
+
+    pub fn list_process_records(&self) -> Result<Vec<ProcessAuditRecord>, KernelError> {
+        Ok(self.store.list_process_records()?)
+    }
+
     pub fn resolve_approval(
         &self,
         id: &WorkOrderId,
@@ -422,6 +434,7 @@ pub mod prelude {
     pub use aer_work_order::CommandRequest;
     pub use aer_work_order::InMemoryWorkOrderStore;
     pub use aer_work_order::PermissionProfileSnapshot;
+    pub use aer_work_order::ProcessAuditRecord;
     pub use aer_work_order::WorkOrder;
     pub use aer_work_order::WorkOrderAuditTrail;
     pub use aer_work_order::WorkOrderStatus;
@@ -564,6 +577,39 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn kernel_lists_process_audit_records() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        let submission = kernel.spawn_process(
+            BackgroundSpawnRequest::new(
+                command(
+                    &["/bin/sh", "-c", "printf audit-record"],
+                    ExecutionMode::NonInteractive,
+                )?,
+                PermissionProfileSnapshot::read_only(),
+            )
+            .with_approval_mode(ApprovalMode::Never),
+        )?;
+        let work_order_id = submission.work_order.id;
+
+        let mut records = Vec::new();
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(50));
+            records = kernel.work_order_process_records(&work_order_id)?;
+            if records
+                .iter()
+                .any(|record| record.stdout.contains("audit-record"))
+            {
+                break;
+            }
+        }
+
+        assert_eq!(records.len(), 1);
+        assert!(records[0].stdout.contains("audit-record"));
+        assert_eq!(kernel.list_process_records()?.len(), 1);
         Ok(())
     }
 

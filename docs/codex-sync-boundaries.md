@@ -99,8 +99,9 @@ PermissionProfileSnapshot {
   spawn/resize, and optional managed-process event sinks for output deltas and
   exit state.
 - `crates/aer-work-order`: immutable request snapshots, status machine, audit
-  events, approval records, process records, output delta events, terminal
-  results, and serializable store snapshots for audit/state persistence.
+  events, approval records, event-derived process audit records, output delta
+  events, terminal results, and serializable store snapshots for audit/state
+  persistence.
 - `crates/agent-execution-kernel`: small facade crate that re-exports the
   current AER-owned API and the permission profile surface. Its `Kernel` type is
   the agent-facing composition layer for local execution, background/PTY process
