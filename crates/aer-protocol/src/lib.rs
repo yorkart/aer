@@ -1,3 +1,4 @@
+pub use aer_events::ApprovalDecision;
 pub use aer_events::KernelEvent;
 pub use aer_events::ProcessId;
 pub use aer_events::WorkOrderId;
@@ -11,6 +12,7 @@ pub use aer_process_runtime::ManagedProcessOutput;
 pub use aer_process_runtime::ManagedProcessSnapshot;
 use aer_process_runtime::SpawnBackgroundOptions;
 use aer_process_runtime::TerminalSize;
+pub use aer_work_order::ApprovalRecord;
 pub use aer_work_order::CommandRequest;
 pub use aer_work_order::PermissionProfileSnapshot;
 pub use aer_work_order::WorkOrder;
@@ -176,6 +178,13 @@ pub struct WorkOrderIdRequest {
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ResolveApprovalRequest {
+    pub work_order_id: WorkOrderId,
+    pub decision: ApprovalDecision,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WriteStdinRequest {
     pub process_id: ProcessId,
     pub bytes: Vec<u8>,
@@ -210,6 +219,16 @@ pub struct ListBackgroundTerminalsResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkOrderEventsResponse {
     pub events: Vec<KernelEvent>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApprovalRecordsResponse {
+    pub records: Vec<ApprovalRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResolveApprovalResponse {
+    pub work_order: WorkOrder,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -323,6 +342,28 @@ impl<'a> KernelProtocolAdapter<'a> {
             events: self.kernel.work_order_events(&request.work_order_id)?,
         })
     }
+
+    pub fn approval_records(
+        &self,
+        request: WorkOrderIdRequest,
+    ) -> Result<ApprovalRecordsResponse, KernelError> {
+        Ok(ApprovalRecordsResponse {
+            records: self.kernel.approval_records(&request.work_order_id)?,
+        })
+    }
+
+    pub fn resolve_approval(
+        &self,
+        request: ResolveApprovalRequest,
+    ) -> Result<ResolveApprovalResponse, KernelError> {
+        Ok(ResolveApprovalResponse {
+            work_order: self.kernel.resolve_approval(
+                &request.work_order_id,
+                request.decision,
+                request.reason,
+            )?,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -377,6 +418,21 @@ mod tests {
     }
 
     #[test]
+    fn approval_request_round_trips_through_json() -> Result<(), Box<dyn std::error::Error>> {
+        let request = ResolveApprovalRequest {
+            work_order_id: WorkOrderId("wo-approval".to_string()),
+            decision: ApprovalDecision::Approved,
+            reason: Some("approved in protocol test".to_string()),
+        };
+
+        let encoded = serde_json::to_string(&request)?;
+        let decoded: ResolveApprovalRequest = serde_json::from_str(&encoded)?;
+
+        assert_eq!(decoded, request);
+        Ok(())
+    }
+
+    #[test]
     fn adapter_executes_command_request() -> Result<(), KernelError> {
         let kernel = Kernel::default_local()?;
         let adapter = KernelProtocolAdapter::new(&kernel);
@@ -407,6 +463,40 @@ mod tests {
                 .map(|runtime| runtime.stdout.as_str()),
             Some("protocol-adapter")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn adapter_resolves_approval_request() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        let pending = kernel
+            .store()
+            .create(command(), PermissionProfileSnapshot::read_only())?;
+        kernel
+            .store()
+            .request_approval(&pending.id, "approval required")?;
+        let adapter = KernelProtocolAdapter::new(&kernel);
+
+        let before = adapter.approval_records(WorkOrderIdRequest {
+            work_order_id: pending.id.clone(),
+        })?;
+        assert!(before.records.is_empty());
+
+        let response = adapter.resolve_approval(ResolveApprovalRequest {
+            work_order_id: pending.id.clone(),
+            decision: ApprovalDecision::Denied,
+            reason: Some("denied in protocol test".to_string()),
+        })?;
+        let after = adapter.approval_records(WorkOrderIdRequest {
+            work_order_id: pending.id,
+        })?;
+
+        assert_eq!(
+            response.work_order.status,
+            aer_work_order::WorkOrderStatus::Denied
+        );
+        assert_eq!(after.records.len(), 1);
+        assert_eq!(after.records[0].decision, ApprovalDecision::Denied);
         Ok(())
     }
 }

@@ -7,6 +7,7 @@ pub use codex_protocol as permission_profile;
 
 use std::sync::Arc;
 
+use aer_events::ApprovalDecision;
 use aer_events::KernelEvent;
 use aer_events::ProcessId;
 use aer_events::WorkOrderId;
@@ -31,6 +32,7 @@ use aer_process_runtime::ManagedProcessSnapshot;
 use aer_process_runtime::ManagedProcessStatus;
 use aer_process_runtime::SpawnBackgroundOptions;
 use aer_process_runtime::TerminalSize;
+use aer_work_order::ApprovalRecord;
 use aer_work_order::CommandRequest;
 use aer_work_order::InMemoryWorkOrderStore;
 use aer_work_order::PermissionProfileSnapshot;
@@ -165,6 +167,19 @@ impl Kernel {
 
     pub fn work_order_events(&self, id: &WorkOrderId) -> Result<Vec<KernelEvent>, KernelError> {
         Ok(self.store.events(id)?)
+    }
+
+    pub fn approval_records(&self, id: &WorkOrderId) -> Result<Vec<ApprovalRecord>, KernelError> {
+        Ok(self.store.approval_records(id)?)
+    }
+
+    pub fn resolve_approval(
+        &self,
+        id: &WorkOrderId,
+        decision: ApprovalDecision,
+        reason: Option<String>,
+    ) -> Result<WorkOrder, KernelError> {
+        Ok(self.store.resolve_approval(id, decision, reason)?)
     }
 
     pub fn list_processes(&self) -> Result<Vec<ManagedProcessSnapshot>, KernelError> {
@@ -332,6 +347,7 @@ pub mod prelude {
     pub use aer_process_runtime::ProcessSignal;
     pub use aer_process_runtime::SpawnBackgroundOptions;
     pub use aer_process_runtime::TerminalSize;
+    pub use aer_work_order::ApprovalRecord;
     pub use aer_work_order::CommandRequest;
     pub use aer_work_order::InMemoryWorkOrderStore;
     pub use aer_work_order::PermissionProfileSnapshot;
@@ -354,6 +370,7 @@ mod tests {
     use aer_process_runtime::ManagedProcessMode;
     use aer_work_order::ExecutionMode;
     use aer_work_order::WorkOrderStatus;
+    use codex_execpolicy::PolicyParser;
     use codex_utils_absolute_path::AbsolutePathBuf;
     use std::time::Duration;
 
@@ -542,6 +559,51 @@ mod tests {
 
         kernel.terminate_process(&process.id)?;
         assert!(kernel.list_background_terminals()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn kernel_resolves_approval_and_records_decision() -> Result<(), Box<dyn std::error::Error>> {
+        let mut parser = PolicyParser::new();
+        parser.parse(
+            "test.rules",
+            r#"prefix_rule(pattern = ["/bin/echo"], decision = "prompt")"#,
+        )?;
+        let kernel = Kernel::new(KernelConfig {
+            policy: parser.build(),
+            process: LocalProcessRuntimeConfig::default(),
+        })?;
+        let submission = kernel.exec_command(ExecutionRequest {
+            command: command(&["/bin/echo", "approval"], ExecutionMode::NonInteractive)?,
+            permission_snapshot: PermissionProfileSnapshot::read_only(),
+            approval_mode: ApprovalMode::OnRequest,
+            sandbox_permissions: SandboxPermissions::UseDefault,
+        })?;
+
+        assert_eq!(
+            submission.work_order.status,
+            WorkOrderStatus::AwaitingApproval
+        );
+        let approved = kernel.resolve_approval(
+            &submission.work_order.id,
+            ApprovalDecision::Approved,
+            Some("allowed for test".to_string()),
+        )?;
+
+        assert_eq!(approved.status, WorkOrderStatus::Approved);
+        let records = kernel.approval_records(&submission.work_order.id)?;
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].decision, ApprovalDecision::Approved);
+        let events = kernel.work_order_events(&submission.work_order.id)?;
+        assert!(events.iter().any(|event| {
+            matches!(
+                event.payload,
+                KernelEventPayload::ApprovalResolved {
+                    decision: ApprovalDecision::Approved,
+                    ..
+                }
+            )
+        }));
         Ok(())
     }
 }
