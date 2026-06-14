@@ -1,0 +1,25 @@
+[package]
+name = "aer-process-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local process runtime adapter for AER work orders."
+
+[lib]
+name = "aer_process_runtime"
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+aer-exec-policy = { workspace = true }
+aer-execution-orchestrator = { workspace = true }
+aer-work-order = { workspace = true }
+codex-execpolicy = { workspace = true }
+codex-utils-absolute-path = { workspace = true }
+codex-utils-pty = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }

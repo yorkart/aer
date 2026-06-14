@@ -88,6 +88,9 @@ PermissionProfileSnapshot {
   logic out of the kernel API.
 - `crates/aer-execution-orchestrator`: minimal work-order orchestration that
   routes policy outcomes to denied, awaiting-approval, or runtime execution.
+- `crates/aer-process-runtime`: local process runtime adapter over copied
+  `codex-utils-pty`, currently covering non-interactive pipe execution, exit
+  status, timeout, and capped stdout/stderr collection.
 - `crates/aer-work-order`: immutable request snapshots, status machine, audit events,
   approval records, process records, and terminal results.
 - `crates/agent-execution-kernel`: small facade crate that re-exports the
@@ -95,8 +98,9 @@ PermissionProfileSnapshot {
 
 ## AER-Owned Crates To Add Next
 
-- `aer-process-runtime`: adapted from `codex-rs/core/src/unified_exec`, replacing
-  Codex session/turn types with work-order context.
+- `aer-process-runtime` interactive/background support: continue adapting
+  `codex-rs/core/src/unified_exec` concepts for PTY, stdin, resize, terminate,
+  and background process persistence.
 - `aer-protocol`: thin public API exposed to Agent layers.
 
 ## Do Not Copy Into Kernel

@@ -132,6 +132,11 @@ impl ExecutionRequest {
 pub struct RuntimeExecution {
     pub exit_code: i32,
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stdout: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub stderr: String,
+    pub output_truncated: bool,
 }
 
 pub trait ExecutionRuntime {
@@ -158,6 +163,9 @@ impl ExecutionRuntime for NoopRuntime {
         Ok(RuntimeExecution {
             exit_code: 0,
             message: Some("no-op runtime completed".to_string()),
+            stdout: String::new(),
+            stderr: String::new(),
+            output_truncated: false,
         })
     }
 }
