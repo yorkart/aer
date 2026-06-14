@@ -90,7 +90,8 @@ PermissionProfileSnapshot {
   routes policy outcomes to denied, awaiting-approval, or runtime execution.
 - `crates/aer-protocol`: serializable public DTOs for Agent-facing execution
   APIs. Keep it as a thin wire/API contract over kernel types; execution logic
-  belongs in `agent-execution-kernel` and lower runtime crates.
+  belongs in `agent-execution-kernel` and lower runtime crates. Its adapter
+  methods should stay mechanical DTO-to-kernel mappings.
 - `crates/aer-process-runtime`: local process runtime adapter over copied
   `codex-utils-pty`, currently covering non-interactive pipe execution, exit
   status, timeout, capped stdout/stderr collection, and background pipe process

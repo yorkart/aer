@@ -17,6 +17,8 @@ pub use aer_work_order::WorkOrder;
 use agent_execution_kernel::BackgroundSpawnRequest;
 use agent_execution_kernel::BackgroundSpawnSubmission;
 pub use agent_execution_kernel::BackgroundTerminalInfo;
+use agent_execution_kernel::Kernel;
+use agent_execution_kernel::KernelError;
 use codex_protocol::models::SandboxPermissions;
 use serde::Deserialize;
 use serde::Serialize;
@@ -169,6 +171,11 @@ pub struct ProcessIdRequest {
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkOrderIdRequest {
+    pub work_order_id: WorkOrderId,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WriteStdinRequest {
     pub process_id: ProcessId,
     pub bytes: Vec<u8>,
@@ -186,6 +193,16 @@ pub struct ProcessOutputResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessSnapshotResponse {
+    pub process: ManagedProcessSnapshot,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListProcessesResponse {
+    pub processes: Vec<ManagedProcessSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListBackgroundTerminalsResponse {
     pub terminals: Vec<BackgroundTerminalInfo>,
 }
@@ -193,6 +210,119 @@ pub struct ListBackgroundTerminalsResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkOrderEventsResponse {
     pub events: Vec<KernelEvent>,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AckResponse {
+    pub ok: bool,
+}
+
+impl AckResponse {
+    pub const OK: Self = Self { ok: true };
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct KernelProtocolAdapter<'a> {
+    kernel: &'a Kernel,
+}
+
+impl<'a> KernelProtocolAdapter<'a> {
+    pub fn new(kernel: &'a Kernel) -> Self {
+        Self { kernel }
+    }
+
+    pub fn exec_command(
+        &self,
+        request: ExecCommandRequest,
+    ) -> Result<ExecCommandResponse, KernelError> {
+        Ok(self.kernel.exec_command(request.into())?.into())
+    }
+
+    pub fn spawn_process(
+        &self,
+        request: SpawnProcessRequest,
+    ) -> Result<SpawnProcessResponse, KernelError> {
+        Ok(self.kernel.spawn_process(request.into())?.into())
+    }
+
+    pub fn list_processes(&self) -> Result<ListProcessesResponse, KernelError> {
+        Ok(ListProcessesResponse {
+            processes: self.kernel.list_processes()?,
+        })
+    }
+
+    pub fn list_background_terminals(
+        &self,
+    ) -> Result<ListBackgroundTerminalsResponse, KernelError> {
+        Ok(ListBackgroundTerminalsResponse {
+            terminals: self.kernel.list_background_terminals()?,
+        })
+    }
+
+    pub fn get_process(
+        &self,
+        request: ProcessIdRequest,
+    ) -> Result<ProcessSnapshotResponse, KernelError> {
+        Ok(ProcessSnapshotResponse {
+            process: self.kernel.get_process(&request.process_id)?,
+        })
+    }
+
+    pub fn read_process_output(
+        &self,
+        request: ProcessIdRequest,
+    ) -> Result<ProcessOutputResponse, KernelError> {
+        Ok(ProcessOutputResponse {
+            output: self.kernel.read_process_output(&request.process_id)?,
+        })
+    }
+
+    pub fn write_stdin(&self, request: WriteStdinRequest) -> Result<AckResponse, KernelError> {
+        self.kernel
+            .write_stdin(&request.process_id, request.bytes)?;
+        Ok(AckResponse::OK)
+    }
+
+    pub fn close_stdin(&self, request: ProcessIdRequest) -> Result<AckResponse, KernelError> {
+        self.kernel.close_stdin(&request.process_id)?;
+        Ok(AckResponse::OK)
+    }
+
+    pub fn resize_process(
+        &self,
+        request: ResizeProcessRequest,
+    ) -> Result<AckResponse, KernelError> {
+        self.kernel
+            .resize(&request.process_id, request.size.into())?;
+        Ok(AckResponse::OK)
+    }
+
+    pub fn interrupt_process(
+        &self,
+        request: ProcessIdRequest,
+    ) -> Result<ProcessSnapshotResponse, KernelError> {
+        Ok(ProcessSnapshotResponse {
+            process: self.kernel.interrupt_process(&request.process_id)?,
+        })
+    }
+
+    pub fn terminate_process(
+        &self,
+        request: ProcessIdRequest,
+    ) -> Result<ProcessSnapshotResponse, KernelError> {
+        Ok(ProcessSnapshotResponse {
+            process: self.kernel.terminate_process(&request.process_id)?,
+        })
+    }
+
+    pub fn work_order_events(
+        &self,
+        request: WorkOrderIdRequest,
+    ) -> Result<WorkOrderEventsResponse, KernelError> {
+        Ok(WorkOrderEventsResponse {
+            events: self.kernel.work_order_events(&request.work_order_id)?,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -225,5 +355,39 @@ mod tests {
         let kernel_request = BackgroundSpawnRequest::from(request);
         assert_eq!(kernel_request.command.argv, ["/bin/echo", "hello"]);
         assert_eq!(kernel_request.approval_mode, ApprovalMode::OnRequest);
+    }
+
+    #[test]
+    fn adapter_executes_command_request() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        let adapter = KernelProtocolAdapter::new(&kernel);
+        let mut request = ExecCommandRequest::new(
+            CommandRequest::new(
+                "session-1",
+                AbsolutePathBuf::try_from(
+                    std::env::current_dir().expect("current dir is available"),
+                )
+                .expect("current dir is absolute"),
+                vec![
+                    "/bin/sh".to_string(),
+                    "-c".to_string(),
+                    "printf protocol-adapter".to_string(),
+                ],
+                ExecutionMode::NonInteractive,
+            ),
+            PermissionProfileSnapshot::read_only(),
+        );
+        request.approval_mode = ApprovalMode::Never;
+
+        let response = adapter.exec_command(request)?;
+
+        assert_eq!(
+            response
+                .runtime
+                .as_ref()
+                .map(|runtime| runtime.stdout.as_str()),
+            Some("protocol-adapter")
+        );
+        Ok(())
     }
 }
