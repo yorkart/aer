@@ -1,4 +1,3 @@
-use aer_exec_policy::ApprovalMode;
 use aer_execution::ExecutionStatus;
 use aer_execution::InMemoryExecutionStore;
 use aer_execution::PermissionProfileSnapshot;
@@ -145,11 +144,10 @@ fn local_runtime_executes_command_and_collects_output() -> Result<(), Box<dyn st
         Policy::empty(),
         LocalProcessRuntime::default(),
     );
-    let mut request = ExecutionRequest::new(
+    let request = ExecutionRequest::new(
         command(&["/bin/echo", "hello"])?,
         PermissionProfileSnapshot::read_only(),
     );
-    request.approval_mode = ApprovalMode::OnRequest;
     let submission = orchestrator.submit(request)?;
 
     assert_eq!(submission.execution.status, ExecutionStatus::Completed);

@@ -5,7 +5,6 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 
 use crate::AckResponse;
 use crate::ApprovalDecision;
-use crate::ApprovalMode;
 use crate::CommandRequest;
 use crate::ExecCommandRequest;
 use crate::ExecutionIdRequest;
@@ -31,7 +30,7 @@ fn command() -> CommandRequest {
 fn adapter_executes_command_request() -> Result<(), RuntimeError> {
     let runtime = AgentExecutionRuntime::default_local()?;
     let adapter = RuntimeProtocolAdapter::new(&runtime);
-    let mut request = ExecCommandRequest::new(
+    let request = ExecCommandRequest::new(
         CommandRequest::new(
             "session-1",
             AbsolutePathBuf::try_from(std::env::current_dir().expect("current dir is available"))
@@ -45,8 +44,6 @@ fn adapter_executes_command_request() -> Result<(), RuntimeError> {
         ),
         PermissionProfileSnapshot::read_only(),
     );
-    request.approval_mode = ApprovalMode::Never;
-
     let response = adapter.exec_command(request)?;
 
     assert_eq!(
@@ -63,8 +60,7 @@ fn adapter_executes_command_request() -> Result<(), RuntimeError> {
 fn adapter_lists_and_gets_executions() -> Result<(), RuntimeError> {
     let runtime = AgentExecutionRuntime::default_local()?;
     let adapter = RuntimeProtocolAdapter::new(&runtime);
-    let mut request = ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
-    request.approval_mode = ApprovalMode::Never;
+    let request = ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
 
     let created = adapter.exec_command(request)?;
     let listed = adapter.list_executions()?;
@@ -82,8 +78,7 @@ fn adapter_lists_and_gets_executions() -> Result<(), RuntimeError> {
 fn adapter_returns_runtime_snapshot() -> Result<(), RuntimeError> {
     let runtime = AgentExecutionRuntime::default_local()?;
     let adapter = RuntimeProtocolAdapter::new(&runtime);
-    let mut request = ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
-    request.approval_mode = ApprovalMode::Never;
+    let request = ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
     let created = adapter.exec_command(request)?;
 
     let snapshot = adapter.snapshot()?;
@@ -99,8 +94,7 @@ fn adapter_returns_runtime_snapshot() -> Result<(), RuntimeError> {
 fn adapter_exports_and_replaces_store_snapshot() -> Result<(), RuntimeError> {
     let runtime = AgentExecutionRuntime::default_local()?;
     let adapter = RuntimeProtocolAdapter::new(&runtime);
-    let mut request = ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
-    request.approval_mode = ApprovalMode::Never;
+    let request = ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
     let created = adapter.exec_command(request)?;
 
     let exported = adapter.execution_store_snapshot()?;

@@ -86,7 +86,7 @@ sequenceDiagram
 
 ### Permission Profile
 
-`PermissionProfileSnapshot` 记录当前请求使用的权限配置。AER 会把它和 `ApprovalMode`、sandbox 请求以及 policy 一起用于执行评估。
+`PermissionProfileSnapshot` 记录当前请求使用的权限配置。AER 会把它和 policy 一起用于执行评估，并把快照写入 execution 审计记录。
 
 ### Approval
 
@@ -159,7 +159,6 @@ let output = process.read_output()?;
 使用 `exec_command` 执行一次性命令。它适合短生命周期、调用方希望立即拿到 `stdout`、`stderr` 和退出码的场景。
 
 ```rust
-use aer_protocol::ApprovalMode;
 use aer_protocol::ExecCommandRequest;
 use aer_execution::CommandRequest;
 use aer_execution::ExecutionMode;
@@ -172,11 +171,10 @@ let command = CommandRequest::new(
     ExecutionMode::NonInteractive,
 );
 
-let mut request = ExecCommandRequest::new(
+let request = ExecCommandRequest::new(
     command,
     PermissionProfileSnapshot::read_only(),
 );
-request.approval_mode = ApprovalMode::Never;
 
 let response = adapter.exec_command(request)?;
 ```
@@ -205,7 +203,6 @@ let mut request = SpawnProcessRequest::new(
     command,
     PermissionProfileSnapshot::read_only(),
 );
-request.approval_mode = ApprovalMode::Never;
 request.options = ProcessSpawnOptions {
     mode: ManagedProcessMode::Pipe,
     terminal_size: ProtocolTerminalSize::default(),
@@ -243,7 +240,7 @@ let output = adapter.read_process_output(ProcessIdRequest {
 
 ## 权限与审批
 
-当 policy 或 `ApprovalMode` 要求确认时，AER 会返回 `AwaitingApproval`，且不会立即执行命令。
+当 policy 要求确认时，AER 会返回 `AwaitingApproval`，且不会立即执行命令。
 
 审批流程通常是：
 
@@ -389,7 +386,7 @@ AER 复用了 Codex 的执行和 sandbox 相关实现。平台能力会随底层
 
 ### 带审批接入
 
-1. 配置 policy 和 `ApprovalMode`。
+1. 配置 policy。
 2. 当 execution 进入 `AwaitingApproval` 时暂停执行。
 3. 展示命令、cwd、权限和审批原因。
 4. 用户批准后调用 `run_approved_command` 或 `run_approved_process`。

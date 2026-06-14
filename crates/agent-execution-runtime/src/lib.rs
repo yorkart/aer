@@ -12,7 +12,6 @@ use aer_events::ApprovalDecision;
 use aer_events::ExecutionId;
 use aer_events::ProcessId;
 use aer_events::RuntimeEvent;
-use aer_exec_policy::ApprovalMode;
 use aer_exec_policy::PolicyAssessment;
 use aer_exec_policy::PolicyAssessmentDecision;
 use aer_exec_policy::PolicyAssessmentRequest;
@@ -145,7 +144,6 @@ impl AgentExecutionRuntime {
         let assessment = assess_exec_policy(PolicyAssessmentRequest {
             command: &execution.request.argv,
             policy: self.orchestrator.policy(),
-            approval_mode: request.approval_mode,
             permission_profile: &request.permission_snapshot.effective,
             sandbox_permissions,
         });
@@ -537,7 +535,6 @@ fn process_event_sink(
 pub struct CommandExecutionRequest {
     pub command: CommandRequest,
     pub permission_snapshot: PermissionProfileSnapshot,
-    pub approval_mode: ApprovalMode,
 }
 
 impl CommandExecutionRequest {
@@ -545,13 +542,7 @@ impl CommandExecutionRequest {
         Self {
             command,
             permission_snapshot,
-            approval_mode: ApprovalMode::OnRequest,
         }
-    }
-
-    pub fn with_approval_mode(mut self, approval_mode: ApprovalMode) -> Self {
-        self.approval_mode = approval_mode;
-        self
     }
 }
 
@@ -560,7 +551,6 @@ impl From<CommandExecutionRequest> for ExecutionRequest {
         Self {
             command: value.command,
             permission_snapshot: value.permission_snapshot,
-            approval_mode: value.approval_mode,
             sandbox_permissions: SandboxPermissions::UseDefault,
         }
     }
@@ -570,7 +560,6 @@ impl From<CommandExecutionRequest> for ExecutionRequest {
 pub struct ManagedSpawnRequest {
     pub command: CommandRequest,
     pub permission_snapshot: PermissionProfileSnapshot,
-    pub approval_mode: ApprovalMode,
     pub options: ManagedProcessOptions,
 }
 
@@ -579,18 +568,12 @@ impl ManagedSpawnRequest {
         Self {
             command,
             permission_snapshot,
-            approval_mode: ApprovalMode::OnRequest,
             options: ManagedProcessOptions::default(),
         }
     }
 
     pub fn with_options(mut self, options: ManagedProcessOptions) -> Self {
         self.options = options;
-        self
-    }
-
-    pub fn with_approval_mode(mut self, approval_mode: ApprovalMode) -> Self {
-        self.approval_mode = approval_mode;
         self
     }
 }
@@ -640,7 +623,6 @@ pub mod prelude {
     pub use aer_events::ExecutionId;
     pub use aer_events::ProcessId;
     pub use aer_events::RuntimeEvent;
-    pub use aer_exec_policy::ApprovalMode;
     pub use aer_exec_policy::PolicyAssessment;
     pub use aer_exec_policy::PolicyAssessmentDecision;
     pub use aer_execution::ApprovalRecord;
@@ -706,16 +688,13 @@ mod tests {
     #[test]
     fn runtime_exec_command_runs_local_process() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
-        let submission = runtime.exec_command(
-            CommandExecutionRequest::new(
-                command(
-                    &["/bin/sh", "-c", "printf runtime-facade"],
-                    ExecutionMode::NonInteractive,
-                )?,
-                PermissionProfileSnapshot::read_only(),
-            )
-            .with_approval_mode(ApprovalMode::Never),
-        )?;
+        let submission = runtime.exec_command(CommandExecutionRequest::new(
+            command(
+                &["/bin/sh", "-c", "printf runtime-facade"],
+                ExecutionMode::NonInteractive,
+            )?,
+            PermissionProfileSnapshot::read_only(),
+        ))?;
 
         assert_eq!(submission.execution.status, ExecutionStatus::Completed);
         assert_eq!(
@@ -735,16 +714,13 @@ mod tests {
     #[test]
     fn command_execution_handle_reads_status_and_events() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
-        let command = runtime.exec_command_handle(
-            CommandExecutionRequest::new(
-                command(
-                    &["/bin/sh", "-c", "printf handle-command"],
-                    ExecutionMode::NonInteractive,
-                )?,
-                PermissionProfileSnapshot::read_only(),
-            )
-            .with_approval_mode(ApprovalMode::Never),
-        )?;
+        let command = runtime.exec_command_handle(CommandExecutionRequest::new(
+            command(
+                &["/bin/sh", "-c", "printf handle-command"],
+                ExecutionMode::NonInteractive,
+            )?,
+            PermissionProfileSnapshot::read_only(),
+        ))?;
         let handle = command.handle();
 
         assert_eq!(handle.id(), &command.execution.id);
@@ -768,13 +744,10 @@ mod tests {
     #[test]
     fn managed_process_handle_reads_output_and_execution_records() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
-        let spawned = runtime.spawn_process_handle(
-            ManagedSpawnRequest::new(
-                command(&["/bin/cat"], ExecutionMode::NonInteractive)?,
-                PermissionProfileSnapshot::read_only(),
-            )
-            .with_approval_mode(ApprovalMode::Never),
-        )?;
+        let spawned = runtime.spawn_process_handle(ManagedSpawnRequest::new(
+            command(&["/bin/cat"], ExecutionMode::NonInteractive)?,
+            PermissionProfileSnapshot::read_only(),
+        ))?;
         let process = spawned
             .process
             .clone()
@@ -807,7 +780,6 @@ mod tests {
                 command(&["/bin/sh"], ExecutionMode::Interactive)?,
                 PermissionProfileSnapshot::read_only(),
             )
-            .with_approval_mode(ApprovalMode::Never)
             .with_options(ManagedProcessOptions {
                 mode: ManagedProcessMode::Pty,
                 terminal_size: TerminalSize { rows: 24, cols: 80 },
@@ -839,16 +811,13 @@ mod tests {
     #[test]
     fn runtime_records_process_output_events() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
-        let submission = runtime.spawn_process(
-            ManagedSpawnRequest::new(
-                command(
-                    &["/bin/sh", "-c", "printf event-facade"],
-                    ExecutionMode::NonInteractive,
-                )?,
-                PermissionProfileSnapshot::read_only(),
-            )
-            .with_approval_mode(ApprovalMode::Never),
-        )?;
+        let submission = runtime.spawn_process(ManagedSpawnRequest::new(
+            command(
+                &["/bin/sh", "-c", "printf event-facade"],
+                ExecutionMode::NonInteractive,
+            )?,
+            PermissionProfileSnapshot::read_only(),
+        ))?;
         let execution_id = submission.execution.id;
 
         let mut events = Vec::new();
@@ -884,16 +853,13 @@ mod tests {
     #[test]
     fn runtime_lists_process_audit_records() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
-        let submission = runtime.spawn_process(
-            ManagedSpawnRequest::new(
-                command(
-                    &["/bin/sh", "-c", "printf audit-record"],
-                    ExecutionMode::NonInteractive,
-                )?,
-                PermissionProfileSnapshot::read_only(),
-            )
-            .with_approval_mode(ApprovalMode::Never),
-        )?;
+        let submission = runtime.spawn_process(ManagedSpawnRequest::new(
+            command(
+                &["/bin/sh", "-c", "printf audit-record"],
+                ExecutionMode::NonInteractive,
+            )?,
+            PermissionProfileSnapshot::read_only(),
+        ))?;
         let execution_id = submission.execution.id;
 
         let mut records = Vec::new();
@@ -917,16 +883,13 @@ mod tests {
     #[test]
     fn runtime_interrupts_managed_process() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
-        let submission = runtime.spawn_process(
-            ManagedSpawnRequest::new(
-                command(
-                    &["/bin/sh", "-c", "while true; do sleep 1; done"],
-                    ExecutionMode::NonInteractive,
-                )?,
-                PermissionProfileSnapshot::read_only(),
-            )
-            .with_approval_mode(ApprovalMode::Never),
-        )?;
+        let submission = runtime.spawn_process(ManagedSpawnRequest::new(
+            command(
+                &["/bin/sh", "-c", "while true; do sleep 1; done"],
+                ExecutionMode::NonInteractive,
+            )?,
+            PermissionProfileSnapshot::read_only(),
+        ))?;
         let process = submission.process.expect("process starts");
         let execution_id = submission.execution.id;
 
@@ -962,13 +925,10 @@ mod tests {
     fn runtime_lists_running_terminals() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
         assert!(runtime.list_terminals()?.is_empty());
-        let submission = runtime.spawn_process(
-            ManagedSpawnRequest::new(
-                command(&["/bin/cat"], ExecutionMode::Interactive)?,
-                PermissionProfileSnapshot::read_only(),
-            )
-            .with_approval_mode(ApprovalMode::Never),
-        )?;
+        let submission = runtime.spawn_process(ManagedSpawnRequest::new(
+            command(&["/bin/cat"], ExecutionMode::Interactive)?,
+            PermissionProfileSnapshot::read_only(),
+        ))?;
         let process = submission.process.expect("process starts");
 
         let terminals = runtime.list_terminals()?;
@@ -987,16 +947,13 @@ mod tests {
         let runtime = AgentExecutionRuntime::default_local()?;
 
         let error = runtime
-            .spawn_process(
-                ManagedSpawnRequest::new(
-                    command(
-                        &["/definitely/missing/aer-executable"],
-                        ExecutionMode::NonInteractive,
-                    )?,
-                    PermissionProfileSnapshot::read_only(),
-                )
-                .with_approval_mode(ApprovalMode::Never),
-            )
+            .spawn_process(ManagedSpawnRequest::new(
+                command(
+                    &["/definitely/missing/aer-executable"],
+                    ExecutionMode::NonInteractive,
+                )?,
+                PermissionProfileSnapshot::read_only(),
+            ))
             .unwrap_err();
 
         assert!(matches!(error, RuntimeError::Process(_)));
@@ -1024,13 +981,10 @@ mod tests {
             process: LocalProcessRuntimeConfig::default(),
             network_proxy: None,
         })?;
-        let submission = runtime.exec_command(
-            CommandExecutionRequest::new(
-                command(&["/bin/echo", "approval"], ExecutionMode::NonInteractive)?,
-                PermissionProfileSnapshot::read_only(),
-            )
-            .with_approval_mode(ApprovalMode::OnRequest),
-        )?;
+        let submission = runtime.exec_command(CommandExecutionRequest::new(
+            command(&["/bin/echo", "approval"], ExecutionMode::NonInteractive)?,
+            PermissionProfileSnapshot::read_only(),
+        ))?;
 
         assert_eq!(
             submission.execution.status,
@@ -1071,16 +1025,13 @@ mod tests {
             process: LocalProcessRuntimeConfig::default(),
             network_proxy: None,
         })?;
-        let submission = runtime.exec_command(
-            CommandExecutionRequest::new(
-                command(
-                    &["/bin/echo", "approved-run"],
-                    ExecutionMode::NonInteractive,
-                )?,
-                PermissionProfileSnapshot::read_only(),
-            )
-            .with_approval_mode(ApprovalMode::OnRequest),
-        )?;
+        let submission = runtime.exec_command(CommandExecutionRequest::new(
+            command(
+                &["/bin/echo", "approved-run"],
+                ExecutionMode::NonInteractive,
+            )?,
+            PermissionProfileSnapshot::read_only(),
+        ))?;
         runtime.resolve_approval(
             &submission.execution.id,
             ApprovalDecision::Approved,
@@ -1103,16 +1054,13 @@ mod tests {
     #[test]
     fn runtime_exports_and_replaces_execution_store_snapshot() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
-        let submission = runtime.exec_command(
-            CommandExecutionRequest::new(
-                command(
-                    &["/bin/sh", "-c", "printf snapshot-facade"],
-                    ExecutionMode::NonInteractive,
-                )?,
-                PermissionProfileSnapshot::read_only(),
-            )
-            .with_approval_mode(ApprovalMode::Never),
-        )?;
+        let submission = runtime.exec_command(CommandExecutionRequest::new(
+            command(
+                &["/bin/sh", "-c", "printf snapshot-facade"],
+                ExecutionMode::NonInteractive,
+            )?,
+            PermissionProfileSnapshot::read_only(),
+        ))?;
         let snapshot = runtime.execution_store_snapshot()?;
 
         let restored = AgentExecutionRuntime::default_local()?;
@@ -1141,16 +1089,13 @@ mod tests {
             process: LocalProcessRuntimeConfig::default(),
             network_proxy: None,
         })?;
-        let submission = runtime.spawn_process(
-            ManagedSpawnRequest::new(
-                command(
-                    &["/bin/echo", "approved-process"],
-                    ExecutionMode::NonInteractive,
-                )?,
-                PermissionProfileSnapshot::read_only(),
-            )
-            .with_approval_mode(ApprovalMode::OnRequest),
-        )?;
+        let submission = runtime.spawn_process(ManagedSpawnRequest::new(
+            command(
+                &["/bin/echo", "approved-process"],
+                ExecutionMode::NonInteractive,
+            )?,
+            PermissionProfileSnapshot::read_only(),
+        ))?;
         assert!(submission.process.is_none());
         runtime.resolve_approval(
             &submission.execution.id,

@@ -18,7 +18,6 @@ pub use aer_events::ApprovalDecision;
 pub use aer_events::ExecutionId;
 pub use aer_events::ProcessId;
 pub use aer_events::RuntimeEvent;
-pub use aer_exec_policy::ApprovalMode;
 pub use aer_exec_policy::PolicyAssessment;
 pub use aer_execution::ApprovalRecord;
 pub use aer_execution::CommandRequest;

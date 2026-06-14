@@ -10,7 +10,6 @@ use codex_shell_command::bash::parse_shell_lc_single_command_prefix;
 use codex_shell_command::is_dangerous_command::command_might_be_dangerous;
 use codex_shell_command::is_safe_command::is_known_safe_command;
 
-use crate::ApprovalMode;
 use crate::PolicyAssessment;
 use crate::PolicyAssessmentDecision;
 use crate::PolicyAssessmentRequest;
@@ -21,7 +20,6 @@ pub fn assess_exec_policy(req: PolicyAssessmentRequest<'_>) -> PolicyAssessment 
     let fallback = |command: &[String]| {
         decision_for_unmatched_command(
             command,
-            req.approval_mode,
             req.permission_profile,
             req.sandbox_permissions,
             commands.used_complex_parsing,
@@ -61,54 +59,31 @@ pub fn assess_exec_policy(req: PolicyAssessmentRequest<'_>) -> PolicyAssessment 
 
 fn decision_for_unmatched_command(
     command: &[String],
-    approval_mode: ApprovalMode,
     permission_profile: &PermissionProfile,
     sandbox_permissions: SandboxPermissions,
     used_complex_parsing: bool,
 ) -> Decision {
     let file_system_sandbox_policy = permission_profile.file_system_sandbox_policy();
 
-    if is_known_safe_command(command)
-        && !used_complex_parsing
-        && approval_mode == ApprovalMode::UnlessTrusted
-    {
+    if is_known_safe_command(command) && !used_complex_parsing {
         return Decision::Allow;
     }
 
     if command_might_be_dangerous(command) {
-        return match approval_mode {
-            ApprovalMode::Never => {
-                let sandbox_is_explicitly_disabled = matches!(
-                    permission_profile,
-                    PermissionProfile::Disabled | PermissionProfile::External { .. }
-                );
-                if sandbox_is_explicitly_disabled {
-                    Decision::Allow
-                } else {
-                    Decision::Forbidden
-                }
-            }
-            ApprovalMode::OnFailure | ApprovalMode::OnRequest | ApprovalMode::UnlessTrusted => {
-                Decision::Prompt
-            }
-        };
+        return Decision::Prompt;
     }
 
-    match approval_mode {
-        ApprovalMode::Never | ApprovalMode::OnFailure => Decision::Allow,
-        ApprovalMode::UnlessTrusted => Decision::Prompt,
-        ApprovalMode::OnRequest => match file_system_sandbox_policy.kind {
-            FileSystemSandboxKind::Unrestricted | FileSystemSandboxKind::ExternalSandbox => {
+    match file_system_sandbox_policy.kind {
+        FileSystemSandboxKind::Unrestricted | FileSystemSandboxKind::ExternalSandbox => {
+            Decision::Allow
+        }
+        FileSystemSandboxKind::Restricted => {
+            if sandbox_permissions.requests_sandbox_override() {
+                Decision::Prompt
+            } else {
                 Decision::Allow
             }
-            FileSystemSandboxKind::Restricted => {
-                if sandbox_permissions.requests_sandbox_override() {
-                    Decision::Prompt
-                } else {
-                    Decision::Allow
-                }
-            }
-        },
+        }
     }
 }
 

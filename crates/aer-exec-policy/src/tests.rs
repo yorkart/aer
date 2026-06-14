@@ -3,13 +3,12 @@ use codex_execpolicy::PolicyParser;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::models::SandboxPermissions;
 
-use crate::ApprovalMode;
 use crate::PolicyAssessment;
 use crate::PolicyAssessmentDecision;
 use crate::PolicyAssessmentRequest;
 use crate::assess_exec_policy;
 
-fn assess(command: &[&str], policy: &Policy, approval_mode: ApprovalMode) -> PolicyAssessment {
+fn assess(command: &[&str], policy: &Policy) -> PolicyAssessment {
     let command = command
         .iter()
         .map(|part| (*part).to_string())
@@ -17,7 +16,6 @@ fn assess(command: &[&str], policy: &Policy, approval_mode: ApprovalMode) -> Pol
     assess_exec_policy(PolicyAssessmentRequest {
         command: &command,
         policy,
-        approval_mode,
         permission_profile: &PermissionProfile::read_only(),
         sandbox_permissions: SandboxPermissions::UseDefault,
     })
@@ -31,19 +29,15 @@ fn policy(source: &str) -> Result<Policy, codex_execpolicy::Error> {
 
 #[test]
 fn empty_policy_allows_unknown_commands_when_sandbox_can_enforce() {
-    let assessment = assess(
-        &["python3", "-c", "print('hello')"],
-        &Policy::empty(),
-        ApprovalMode::OnRequest,
-    );
+    let assessment = assess(&["python3", "-c", "print('hello')"], &Policy::empty());
 
     assert_eq!(assessment.decision, PolicyAssessmentDecision::Allow);
     assert!(!assessment.bypass_sandbox);
 }
 
 #[test]
-fn unless_trusted_prompts_for_unknown_command() {
-    let assessment = assess(&["python3"], &Policy::empty(), ApprovalMode::UnlessTrusted);
+fn empty_policy_prompts_for_dangerous_unknown_command() {
+    let assessment = assess(&["rm", "-rf", "/tmp/example"], &Policy::empty());
 
     assert_eq!(assessment.decision, PolicyAssessmentDecision::Prompt);
 }
@@ -51,11 +45,7 @@ fn unless_trusted_prompts_for_unknown_command() {
 #[test]
 fn explicit_forbidden_rule_wins() -> Result<(), codex_execpolicy::Error> {
     let policy = policy(r#"prefix_rule(pattern = ["rm", "-rf"], decision = "forbidden")"#)?;
-    let assessment = assess(
-        &["rm", "-rf", "/tmp/example"],
-        &policy,
-        ApprovalMode::OnRequest,
-    );
+    let assessment = assess(&["rm", "-rf", "/tmp/example"], &policy);
 
     assert_eq!(assessment.decision, PolicyAssessmentDecision::Forbidden);
     assert_eq!(
@@ -68,7 +58,7 @@ fn explicit_forbidden_rule_wins() -> Result<(), codex_execpolicy::Error> {
 #[test]
 fn prompt_rule_has_human_reason() -> Result<(), codex_execpolicy::Error> {
     let policy = policy(r#"prefix_rule(pattern = ["git", "push"], decision = "prompt")"#)?;
-    let assessment = assess(&["git", "push"], &policy, ApprovalMode::OnRequest);
+    let assessment = assess(&["git", "push"], &policy);
 
     assert_eq!(assessment.decision, PolicyAssessmentDecision::Prompt);
     assert_eq!(
@@ -84,7 +74,6 @@ fn shell_plain_commands_are_evaluated_individually() -> Result<(), codex_execpol
     let assessment = assess(
         &["bash", "-lc", "echo hello && rm -rf /tmp/example"],
         &policy,
-        ApprovalMode::OnRequest,
     );
 
     assert_eq!(assessment.decision, PolicyAssessmentDecision::Forbidden);
@@ -105,7 +94,7 @@ fn shell_plain_commands_are_evaluated_individually() -> Result<(), codex_execpol
 #[test]
 fn explicit_allow_rule_can_bypass_sandbox() -> Result<(), codex_execpolicy::Error> {
     let policy = policy(r#"prefix_rule(pattern = ["cargo", "test"], decision = "allow")"#)?;
-    let assessment = assess(&["cargo", "test"], &policy, ApprovalMode::OnRequest);
+    let assessment = assess(&["cargo", "test"], &policy);
 
     assert_eq!(assessment.decision, PolicyAssessmentDecision::Allow);
     assert!(assessment.bypass_sandbox);

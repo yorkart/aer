@@ -3,7 +3,6 @@ mod support;
 use aer_events::ApprovalDecision;
 use aer_execution::ExecutionMode;
 use aer_execution::ExecutionStatus;
-use aer_protocol::ApprovalMode;
 use aer_protocol::CommandRequest;
 use aer_protocol::DiffSessionId;
 use aer_protocol::ExecCommandResponse;
@@ -28,27 +27,17 @@ fn command_json(
     session.command(argv, execution_mode)
 }
 
-fn exec_request_json(
-    session: &MockAgentSession,
-    argv: &[&str],
-    approval_mode: ApprovalMode,
-) -> serde_json::Value {
+fn exec_request_json(session: &MockAgentSession, argv: &[&str]) -> serde_json::Value {
     json!({
         "command": command_json(session, argv, ExecutionMode::NonInteractive),
         "permission_snapshot": session.permission_snapshot(),
-        "approval_mode": approval_mode,
     })
 }
 
-fn spawn_request_json(
-    session: &MockAgentSession,
-    argv: &[&str],
-    approval_mode: ApprovalMode,
-) -> serde_json::Value {
+fn spawn_request_json(session: &MockAgentSession, argv: &[&str]) -> serde_json::Value {
     json!({
         "command": command_json(session, argv, ExecutionMode::NonInteractive),
         "permission_snapshot": session.permission_snapshot(),
-        "approval_mode": approval_mode,
         "options": ProcessSpawnOptions {
             mode: aer_protocol::ManagedProcessMode::Pipe,
             terminal_size: ProtocolTerminalSize::default(),
@@ -143,19 +132,11 @@ mod unix {
             vec![
                 ToolCall::new(
                     "exec_command",
-                    exec_request_json(
-                        &agent,
-                        &["/bin/sh", "-c", "printf tool-call-ok"],
-                        ApprovalMode::Never,
-                    ),
+                    exec_request_json(&agent, &["/bin/sh", "-c", "printf tool-call-ok"]),
                 ),
                 ToolCall::new(
                     "exec_command",
-                    exec_request_json(
-                        &agent,
-                        &["/bin/echo", "needs-approval"],
-                        ApprovalMode::OnRequest,
-                    ),
+                    exec_request_json(&agent, &["/bin/echo", "needs-approval"]),
                 ),
             ],
         )?;
@@ -237,7 +218,6 @@ mod unix {
                         "-c",
                         "read line; printf \"process:%s\" \"$line\"",
                     ],
-                    ApprovalMode::Never,
                 ),
             )],
         )?;
@@ -334,11 +314,7 @@ mod unix {
             "turn-1",
             vec![ToolCall::new(
                 "spawn_process",
-                spawn_request_json(
-                    &agent,
-                    &["/bin/echo", "approved-bg"],
-                    ApprovalMode::OnRequest,
-                ),
+                spawn_request_json(&agent, &["/bin/echo", "approved-bg"]),
             )],
         )?;
         let pending: SpawnProcessResponse = serde_json::from_value(results[0].clone())?;

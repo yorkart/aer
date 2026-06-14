@@ -1,4 +1,3 @@
-use aer_exec_policy::ApprovalMode;
 use aer_exec_policy::PolicyAssessment;
 use aer_execution::CommandRequest;
 use aer_execution::Execution;
@@ -11,7 +10,6 @@ use serde::Serialize;
 pub struct ExecutionRequest {
     pub command: CommandRequest,
     pub permission_snapshot: PermissionProfileSnapshot,
-    pub approval_mode: ApprovalMode,
     pub sandbox_permissions: SandboxPermissions,
 }
 
@@ -20,7 +18,6 @@ impl ExecutionRequest {
         Self {
             command,
             permission_snapshot,
-            approval_mode: ApprovalMode::OnRequest,
             sandbox_permissions: SandboxPermissions::UseDefault,
         }
     }

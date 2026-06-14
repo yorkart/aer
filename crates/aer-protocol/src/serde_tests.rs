@@ -3,7 +3,6 @@ use agent_execution_runtime::CommandExecutionRequest;
 use codex_utils_absolute_path::AbsolutePathBuf;
 
 use crate::ApprovalDecision;
-use crate::ApprovalMode;
 use crate::CommandRequest;
 use crate::ExecCommandRequest;
 use crate::ExecutionId;
@@ -33,7 +32,6 @@ fn exec_request_converts_to_runtime_request() {
     let request = ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
     let runtime_request = CommandExecutionRequest::from(request);
     assert_eq!(runtime_request.command.argv, ["/bin/echo", "hello"]);
-    assert_eq!(runtime_request.approval_mode, ApprovalMode::OnRequest);
 }
 
 #[test]
@@ -41,7 +39,6 @@ fn spawn_request_converts_to_runtime_request() {
     let request = SpawnProcessRequest::new(command(), PermissionProfileSnapshot::read_only());
     let runtime_request = agent_execution_runtime::ManagedSpawnRequest::from(request);
     assert_eq!(runtime_request.command.argv, ["/bin/echo", "hello"]);
-    assert_eq!(runtime_request.approval_mode, ApprovalMode::OnRequest);
 }
 
 #[test]

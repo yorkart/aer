@@ -1,4 +1,3 @@
-use aer_exec_policy::ApprovalMode;
 use aer_execution::CommandRequest;
 use aer_execution::ExecutionStoreSnapshot;
 use aer_execution::PermissionProfileSnapshot;
@@ -18,7 +17,6 @@ use crate::ProcessId;
 pub struct ExecCommandRequest {
     pub command: CommandRequest,
     pub permission_snapshot: PermissionProfileSnapshot,
-    pub approval_mode: ApprovalMode,
 }
 
 impl ExecCommandRequest {
@@ -26,7 +24,6 @@ impl ExecCommandRequest {
         Self {
             command,
             permission_snapshot,
-            approval_mode: ApprovalMode::OnRequest,
         }
     }
 }
@@ -36,7 +33,6 @@ impl From<ExecCommandRequest> for CommandExecutionRequest {
         Self {
             command: value.command,
             permission_snapshot: value.permission_snapshot,
-            approval_mode: value.approval_mode,
         }
     }
 }
@@ -45,7 +41,6 @@ impl From<ExecCommandRequest> for CommandExecutionRequest {
 pub struct SpawnProcessRequest {
     pub command: CommandRequest,
     pub permission_snapshot: PermissionProfileSnapshot,
-    pub approval_mode: ApprovalMode,
     pub options: ProcessSpawnOptions,
 }
 
@@ -54,7 +49,6 @@ impl SpawnProcessRequest {
         Self {
             command,
             permission_snapshot,
-            approval_mode: ApprovalMode::OnRequest,
             options: ProcessSpawnOptions::default(),
         }
     }
@@ -65,7 +59,6 @@ impl From<SpawnProcessRequest> for ManagedSpawnRequest {
         Self {
             command: value.command,
             permission_snapshot: value.permission_snapshot,
-            approval_mode: value.approval_mode,
             options: value.options.into(),
         }
     }

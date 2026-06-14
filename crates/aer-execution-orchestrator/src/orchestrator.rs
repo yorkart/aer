@@ -56,7 +56,6 @@ where
         let assessment = assess_exec_policy(PolicyAssessmentRequest {
             command: &execution.request.argv,
             policy: &self.policy,
-            approval_mode: request.approval_mode,
             permission_profile: &request.permission_snapshot.effective,
             sandbox_permissions: request.sandbox_permissions,
         });

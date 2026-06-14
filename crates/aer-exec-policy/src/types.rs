@@ -7,15 +7,6 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ApprovalMode {
-    Never,
-    OnRequest,
-    OnFailure,
-    UnlessTrusted,
-}
-
-#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum PolicyAssessmentDecision {
     Allow,
     Prompt,
@@ -51,7 +42,6 @@ pub(crate) struct ExecPolicyCommands {
 pub struct PolicyAssessmentRequest<'a> {
     pub command: &'a [String],
     pub policy: &'a Policy,
-    pub approval_mode: ApprovalMode,
     pub permission_profile: &'a PermissionProfile,
     pub sandbox_permissions: SandboxPermissions,
 }
