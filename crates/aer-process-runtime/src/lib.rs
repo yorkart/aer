@@ -14,8 +14,10 @@ use aer_work_order::WorkOrderId;
 use codex_utils_pty::DEFAULT_OUTPUT_BYTES_CAP;
 use codex_utils_pty::ProcessHandle;
 use codex_utils_pty::SpawnedProcess;
+pub use codex_utils_pty::TerminalSize;
 use codex_utils_pty::spawn_pipe_process;
 use codex_utils_pty::spawn_pipe_process_no_stdin;
+use codex_utils_pty::spawn_pty_process;
 use serde::Deserialize;
 use serde::Serialize;
 use thiserror::Error;
@@ -135,6 +137,19 @@ impl LocalProcessManager {
         request: &CommandRequest,
         work_order_id: WorkOrderId,
     ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
+        self.spawn_background_with_options(
+            request,
+            work_order_id,
+            SpawnBackgroundOptions::default(),
+        )
+    }
+
+    pub fn spawn_background_with_options(
+        &self,
+        request: &CommandRequest,
+        work_order_id: WorkOrderId,
+        options: SpawnBackgroundOptions,
+    ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
         let config = self.config.clone();
         let request = request.clone();
         let state = Arc::clone(&self.state);
@@ -146,11 +161,25 @@ impl LocalProcessManager {
                 .split_first()
                 .ok_or(LocalProcessRuntimeError::MissingProgram)?;
             let env = build_command_env(&request, config.inherit_parent_env);
-            let spawned = spawn_pipe_process(program, args, request.cwd.as_path(), &env, &None)
-                .await
-                .map_err(|source| LocalProcessRuntimeError::Spawn {
-                    message: source.to_string(),
-                })?;
+            let spawned = match options.mode {
+                ManagedProcessMode::Pipe => {
+                    spawn_pipe_process(program, args, request.cwd.as_path(), &env, &None).await
+                }
+                ManagedProcessMode::Pty => {
+                    spawn_pty_process(
+                        program,
+                        args,
+                        request.cwd.as_path(),
+                        &env,
+                        &None,
+                        options.terminal_size,
+                    )
+                    .await
+                }
+            }
+            .map_err(|source| LocalProcessRuntimeError::Spawn {
+                message: source.to_string(),
+            })?;
             let SpawnedProcess {
                 session,
                 stdout_rx,
@@ -168,6 +197,7 @@ impl LocalProcessManager {
                 work_order_id,
                 request,
                 session,
+                options.mode,
                 config.output_bytes_cap,
             );
             let snapshot = record.snapshot();
@@ -271,6 +301,31 @@ impl LocalProcessManager {
         Ok(())
     }
 
+    pub fn resize(
+        &self,
+        process_id: &ProcessId,
+        size: TerminalSize,
+    ) -> Result<(), LocalProcessRuntimeError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| LocalProcessRuntimeError::ProcessStorePoisoned)?;
+        let record = guard
+            .processes
+            .get(&process_id.0)
+            .ok_or_else(|| LocalProcessRuntimeError::UnknownProcess(process_id.0.clone()))?;
+        if record.mode != ManagedProcessMode::Pty {
+            return Err(LocalProcessRuntimeError::NotPty(process_id.0.clone()));
+        }
+        record
+            .handle
+            .resize(size)
+            .map_err(|source| LocalProcessRuntimeError::Resize {
+                process_id: process_id.0.clone(),
+                message: source.to_string(),
+            })
+    }
+
     pub fn terminate(
         &self,
         process_id: &ProcessId,
@@ -302,6 +357,7 @@ struct ManagedProcessRecord {
     work_order_id: WorkOrderId,
     command: CommandRequest,
     handle: ProcessHandle,
+    mode: ManagedProcessMode,
     status: ManagedProcessStatus,
     exit_code: Option<i32>,
     output_cap: usize,
@@ -317,6 +373,7 @@ impl ManagedProcessRecord {
         work_order_id: WorkOrderId,
         command: CommandRequest,
         handle: ProcessHandle,
+        mode: ManagedProcessMode,
         output_cap: usize,
     ) -> Self {
         Self {
@@ -324,6 +381,7 @@ impl ManagedProcessRecord {
             work_order_id,
             command,
             handle,
+            mode,
             status: ManagedProcessStatus::Running,
             exit_code: None,
             output_cap,
@@ -339,6 +397,7 @@ impl ManagedProcessRecord {
             id: self.id.clone(),
             work_order_id: self.work_order_id.clone(),
             argv: self.command.argv.clone(),
+            mode: self.mode,
             status: self.status,
             exit_code: self.exit_code,
             output_truncated: self.stdout_truncated || self.stderr_truncated,
@@ -364,6 +423,28 @@ impl ManagedProcessRecord {
 
 #[derive(Debug, Clone, Copy, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum ManagedProcessMode {
+    Pipe,
+    Pty,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct SpawnBackgroundOptions {
+    pub mode: ManagedProcessMode,
+    pub terminal_size: TerminalSize,
+}
+
+impl Default for SpawnBackgroundOptions {
+    fn default() -> Self {
+        Self {
+            mode: ManagedProcessMode::Pipe,
+            terminal_size: TerminalSize::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ManagedProcessStatus {
     Running,
     Exited,
@@ -375,6 +456,7 @@ pub struct ManagedProcessSnapshot {
     pub id: ProcessId,
     pub work_order_id: WorkOrderId,
     pub argv: Vec<String>,
+    pub mode: ManagedProcessMode,
     pub status: ManagedProcessStatus,
     pub exit_code: Option<i32>,
     pub output_truncated: bool,
@@ -421,6 +503,10 @@ pub enum LocalProcessRuntimeError {
     ProcessNotRunning(String),
     #[error("failed to write stdin for process: {0}")]
     WriteStdin(String),
+    #[error("process is not attached to a PTY: {0}")]
+    NotPty(String),
+    #[error("failed to resize process {process_id}: {message}")]
+    Resize { process_id: String, message: String },
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -701,6 +787,46 @@ mod tests {
 
         let terminated = manager.terminate(&snapshot.id)?;
         assert_eq!(terminated.status, ManagedProcessStatus::Terminated);
+        Ok(())
+    }
+
+    #[test]
+    fn manager_spawns_pty_process_and_resizes() -> Result<(), Box<dyn std::error::Error>> {
+        let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
+        let snapshot = manager.spawn_background_with_options(
+            &command(&["/bin/sh"])?,
+            WorkOrderId("wo-test".to_string()),
+            SpawnBackgroundOptions {
+                mode: ManagedProcessMode::Pty,
+                terminal_size: TerminalSize { rows: 12, cols: 40 },
+            },
+        )?;
+
+        assert_eq!(snapshot.mode, ManagedProcessMode::Pty);
+        manager.resize(&snapshot.id, TerminalSize { rows: 20, cols: 80 })?;
+        manager.write_stdin(&snapshot.id, b"printf pty-ok\\n\nexit\n".to_vec())?;
+
+        wait_until(|| {
+            manager
+                .read_output(&snapshot.id)
+                .is_ok_and(|output| output.stdout.contains("pty-ok"))
+        });
+        let output = manager.read_output(&snapshot.id)?;
+        assert!(output.stdout.contains("pty-ok"));
+        Ok(())
+    }
+
+    #[test]
+    fn manager_rejects_resize_for_pipe_process() -> Result<(), Box<dyn std::error::Error>> {
+        let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
+        let snapshot = manager
+            .spawn_background(&command(&["/bin/cat"])?, WorkOrderId("wo-test".to_string()))?;
+
+        let err = manager
+            .resize(&snapshot.id, TerminalSize { rows: 20, cols: 80 })
+            .err();
+        assert!(matches!(err, Some(LocalProcessRuntimeError::NotPty(_))));
+        manager.terminate(&snapshot.id)?;
         Ok(())
     }
 
