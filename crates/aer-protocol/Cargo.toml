@@ -26,4 +26,9 @@ codex-utils-absolute-path = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
+codex-apply-patch = { workspace = true }
+codex-exec-server = { workspace = true }
+codex-execpolicy = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }

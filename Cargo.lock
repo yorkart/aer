@@ -86,10 +86,15 @@ dependencies = [
  "aer-process-runtime",
  "aer-work-order",
  "agent-execution-runtime",
+ "codex-apply-patch",
+ "codex-exec-server",
+ "codex-execpolicy",
  "codex-permission-profile",
  "codex-utils-absolute-path",
  "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
