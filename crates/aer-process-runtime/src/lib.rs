@@ -10,9 +10,19 @@ use aer_exec_policy::PolicyAssessment;
 use aer_execution_orchestrator::ExecutionRuntime;
 use aer_execution_orchestrator::RuntimeExecution;
 use aer_work_order::CommandRequest;
+use aer_work_order::PermissionProfileSnapshot;
 use aer_work_order::WorkOrder;
 use aer_work_order::WorkOrderId;
+use codex_protocol::config_types::WindowsSandboxLevel;
+use codex_protocol::models::SandboxPermissions;
+use codex_sandboxing::SandboxCommand;
+use codex_sandboxing::SandboxManager;
+use codex_sandboxing::SandboxTransformError;
+use codex_sandboxing::SandboxTransformRequest;
+use codex_sandboxing::SandboxType;
+use codex_sandboxing::SandboxablePreference;
 use codex_utils_absolute_path::AbsolutePathBuf;
+use codex_utils_path_uri::PathUri;
 use codex_utils_pty::DEFAULT_OUTPUT_BYTES_CAP;
 use codex_utils_pty::ProcessHandle;
 pub use codex_utils_pty::ProcessSignal;
@@ -32,6 +42,7 @@ pub struct LocalProcessRuntimeConfig {
     pub timeout_ms: u64,
     pub output_bytes_cap: usize,
     pub inherit_parent_env: bool,
+    pub sandbox: LocalProcessSandboxConfig,
 }
 
 impl Default for LocalProcessRuntimeConfig {
@@ -40,6 +51,28 @@ impl Default for LocalProcessRuntimeConfig {
             timeout_ms: 30_000,
             output_bytes_cap: DEFAULT_OUTPUT_BYTES_CAP,
             inherit_parent_env: true,
+            sandbox: LocalProcessSandboxConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct LocalProcessSandboxConfig {
+    pub enabled: bool,
+    pub codex_linux_sandbox_exe: Option<AbsolutePathBuf>,
+    pub use_legacy_landlock: bool,
+    pub windows_sandbox_level: WindowsSandboxLevel,
+    pub windows_sandbox_private_desktop: bool,
+}
+
+impl Default for LocalProcessSandboxConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            codex_linux_sandbox_exe: None,
+            use_legacy_landlock: false,
+            windows_sandbox_level: WindowsSandboxLevel::Disabled,
+            windows_sandbox_private_desktop: false,
         }
     }
 }
@@ -61,19 +94,22 @@ impl LocalProcessRuntime {
     async fn execute_async(
         config: LocalProcessRuntimeConfig,
         work_order: WorkOrder,
+        assessment: PolicyAssessment,
+        sandbox_permissions: SandboxPermissions,
     ) -> Result<RuntimeExecution, LocalProcessRuntimeError> {
-        let (program, args) = work_order
-            .request
-            .argv
-            .split_first()
-            .ok_or(LocalProcessRuntimeError::MissingProgram)?;
-        let env = build_env(&work_order, config.inherit_parent_env);
+        let launch = prepare_launch(
+            &config,
+            &work_order.request,
+            &work_order.permission_snapshot,
+            &assessment,
+            sandbox_permissions,
+        )?;
         let spawned = spawn_pipe_process_no_stdin(
-            program,
-            args,
-            work_order.request.cwd.as_path(),
-            &env,
-            &None,
+            &launch.program,
+            &launch.args,
+            launch.cwd.as_path(),
+            &launch.env,
+            &launch.arg0,
         )
         .await
         .map_err(|source| LocalProcessRuntimeError::Spawn {
@@ -189,29 +225,84 @@ impl LocalProcessManager {
         work_order_id: WorkOrderId,
         options: SpawnBackgroundOptions,
     ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
+        let assessment = PolicyAssessment {
+            decision: aer_exec_policy::PolicyAssessmentDecision::Allow,
+            reason: None,
+            evaluated_commands: vec![request.argv.clone()],
+            used_complex_parsing: false,
+            bypass_sandbox: true,
+        };
+        let permission_snapshot = PermissionProfileSnapshot::read_only();
+        self.spawn_background_prepared(
+            request,
+            &permission_snapshot,
+            &assessment,
+            SandboxPermissions::RequireEscalated,
+            work_order_id,
+            options,
+        )
+    }
+
+    pub fn spawn_background_work_order(
+        &self,
+        work_order: &WorkOrder,
+        assessment: &PolicyAssessment,
+        sandbox_permissions: SandboxPermissions,
+        options: SpawnBackgroundOptions,
+    ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
+        self.spawn_background_prepared(
+            &work_order.request,
+            &work_order.permission_snapshot,
+            assessment,
+            sandbox_permissions,
+            work_order.id.clone(),
+            options,
+        )
+    }
+
+    fn spawn_background_prepared(
+        &self,
+        request: &CommandRequest,
+        permission_snapshot: &PermissionProfileSnapshot,
+        assessment: &PolicyAssessment,
+        sandbox_permissions: SandboxPermissions,
+        work_order_id: WorkOrderId,
+        options: SpawnBackgroundOptions,
+    ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
         let config = self.config.clone();
         let request = request.clone();
+        let permission_snapshot = permission_snapshot.clone();
+        let assessment = assessment.clone();
         let state = Arc::clone(&self.state);
         let runtime = Arc::clone(&self.runtime);
         let event_sink = self.event_sink.clone();
 
         runtime.block_on(async move {
-            let (program, args) = request
-                .argv
-                .split_first()
-                .ok_or(LocalProcessRuntimeError::MissingProgram)?;
-            let env = build_command_env(&request, config.inherit_parent_env);
+            let launch = prepare_launch(
+                &config,
+                &request,
+                &permission_snapshot,
+                &assessment,
+                sandbox_permissions,
+            )?;
             let spawned = match options.mode {
                 ManagedProcessMode::Pipe => {
-                    spawn_pipe_process(program, args, request.cwd.as_path(), &env, &None).await
+                    spawn_pipe_process(
+                        &launch.program,
+                        &launch.args,
+                        launch.cwd.as_path(),
+                        &launch.env,
+                        &launch.arg0,
+                    )
+                    .await
                 }
                 ManagedProcessMode::Pty => {
                     spawn_pty_process(
-                        program,
-                        args,
-                        request.cwd.as_path(),
-                        &env,
-                        &None,
+                        &launch.program,
+                        &launch.args,
+                        launch.cwd.as_path(),
+                        &launch.env,
+                        &launch.arg0,
                         options.terminal_size,
                     )
                     .await
@@ -578,13 +669,19 @@ impl ExecutionRuntime for LocalProcessRuntime {
     fn execute(
         &self,
         work_order: &WorkOrder,
-        _assessment: &PolicyAssessment,
+        assessment: &PolicyAssessment,
+        sandbox_permissions: SandboxPermissions,
     ) -> Result<RuntimeExecution, Self::Error> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .map_err(LocalProcessRuntimeError::CreateRuntime)?;
-        runtime.block_on(Self::execute_async(self.config.clone(), work_order.clone()))
+        runtime.block_on(Self::execute_async(
+            self.config.clone(),
+            work_order.clone(),
+            assessment.clone(),
+            sandbox_permissions,
+        ))
     }
 }
 
@@ -596,6 +693,8 @@ pub enum LocalProcessRuntimeError {
     CreateRuntime(std::io::Error),
     #[error("failed to spawn process: {message}")]
     Spawn { message: String },
+    #[error("failed to prepare sandboxed process: {0}")]
+    SandboxTransform(#[from] SandboxTransformError),
     #[error("failed to join output collection task: {0}")]
     JoinOutput(#[from] JoinError),
     #[error("process store mutex was poisoned")]
@@ -616,6 +715,16 @@ pub enum LocalProcessRuntimeError {
         signal: &'static str,
         message: String,
     },
+}
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+struct PreparedLaunch {
+    program: String,
+    args: Vec<String>,
+    cwd: AbsolutePathBuf,
+    env: HashMap<String, String>,
+    arg0: Option<String>,
+    sandbox: SandboxType,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -658,10 +767,6 @@ async fn join_output(
     task.await.map_err(LocalProcessRuntimeError::JoinOutput)
 }
 
-fn build_env(work_order: &WorkOrder, inherit_parent_env: bool) -> HashMap<String, String> {
-    build_command_env(&work_order.request, inherit_parent_env)
-}
-
 fn build_command_env(
     command_request: &CommandRequest,
     inherit_parent_env: bool,
@@ -673,6 +778,93 @@ fn build_command_env(
     };
     env.extend(command_request.env.clone());
     env
+}
+
+fn prepare_launch(
+    config: &LocalProcessRuntimeConfig,
+    request: &CommandRequest,
+    permission_snapshot: &PermissionProfileSnapshot,
+    assessment: &PolicyAssessment,
+    sandbox_permissions: SandboxPermissions,
+) -> Result<PreparedLaunch, LocalProcessRuntimeError> {
+    let (program, args) = request
+        .argv
+        .split_first()
+        .ok_or(LocalProcessRuntimeError::MissingProgram)?;
+    let raw = PreparedLaunch {
+        program: program.clone(),
+        args: args.to_vec(),
+        cwd: request.cwd.clone(),
+        env: build_command_env(request, config.inherit_parent_env),
+        arg0: None,
+        sandbox: SandboxType::None,
+    };
+
+    if !config.sandbox.enabled
+        || sandbox_permissions.requires_escalated_permissions()
+        || assessment.bypass_sandbox
+    {
+        return Ok(raw);
+    }
+
+    let manager = SandboxManager::new();
+    let (file_system_policy, network_policy) =
+        permission_snapshot.effective.to_runtime_permissions();
+    let sandbox = manager.select_initial(
+        &file_system_policy,
+        network_policy,
+        SandboxablePreference::Auto,
+        config.sandbox.windows_sandbox_level,
+        /*has_managed_network_requirements*/ false,
+    );
+
+    if sandbox == SandboxType::None {
+        return Ok(raw);
+    }
+
+    let cwd_uri = PathUri::from_abs_path(&request.cwd);
+    let additional_permissions = if sandbox_permissions.uses_additional_permissions()
+        && !permission_snapshot.additional.is_empty()
+    {
+        Some(permission_snapshot.additional.clone())
+    } else {
+        None
+    };
+    let transformed = manager.transform(SandboxTransformRequest {
+        command: SandboxCommand {
+            program: program.clone().into(),
+            args: args.to_vec(),
+            cwd: cwd_uri.clone(),
+            env: raw.env,
+            additional_permissions,
+        },
+        permissions: &permission_snapshot.effective,
+        sandbox,
+        enforce_managed_network: false,
+        network: None,
+        sandbox_policy_cwd: &cwd_uri,
+        codex_linux_sandbox_exe: config
+            .sandbox
+            .codex_linux_sandbox_exe
+            .as_ref()
+            .map(AbsolutePathBuf::as_path),
+        use_legacy_landlock: config.sandbox.use_legacy_landlock,
+        windows_sandbox_level: config.sandbox.windows_sandbox_level,
+        windows_sandbox_private_desktop: config.sandbox.windows_sandbox_private_desktop,
+    })?;
+    let (program, args) = transformed
+        .command
+        .split_first()
+        .ok_or(LocalProcessRuntimeError::MissingProgram)?;
+
+    Ok(PreparedLaunch {
+        program: program.clone(),
+        args: args.to_vec(),
+        cwd: transformed.cwd,
+        env: transformed.env,
+        arg0: transformed.arg0,
+        sandbox: transformed.sandbox,
+    })
 }
 
 fn append_capped(bytes: &mut Vec<u8>, truncated: &mut bool, chunk: &[u8], cap: usize) {
@@ -827,6 +1019,105 @@ mod tests {
             argv.iter().map(|part| (*part).to_string()).collect(),
             ExecutionMode::NonInteractive,
         ))
+    }
+
+    fn assessment(bypass_sandbox: bool) -> PolicyAssessment {
+        PolicyAssessment {
+            decision: aer_exec_policy::PolicyAssessmentDecision::Allow,
+            reason: None,
+            evaluated_commands: Vec::new(),
+            used_complex_parsing: false,
+            bypass_sandbox,
+        }
+    }
+
+    #[test]
+    fn prepare_launch_defaults_to_raw_command() -> Result<(), Box<dyn std::error::Error>> {
+        let request = command(&["/bin/echo", "raw"])?;
+        let launch = prepare_launch(
+            &LocalProcessRuntimeConfig::default(),
+            &request,
+            &PermissionProfileSnapshot::read_only(),
+            &assessment(false),
+            SandboxPermissions::UseDefault,
+        )?;
+
+        assert_eq!(launch.program, "/bin/echo");
+        assert_eq!(launch.args, ["raw"]);
+        assert_eq!(launch.cwd, request.cwd);
+        assert_eq!(launch.sandbox, SandboxType::None);
+        assert!(launch.arg0.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn prepare_launch_honors_bypass_sandbox_assessment() -> Result<(), Box<dyn std::error::Error>> {
+        let request = command(&["/bin/echo", "bypass"])?;
+        let launch = prepare_launch(
+            &LocalProcessRuntimeConfig {
+                sandbox: LocalProcessSandboxConfig {
+                    enabled: true,
+                    ..LocalProcessSandboxConfig::default()
+                },
+                ..LocalProcessRuntimeConfig::default()
+            },
+            &request,
+            &PermissionProfileSnapshot::read_only(),
+            &assessment(true),
+            SandboxPermissions::UseDefault,
+        )?;
+
+        assert_eq!(launch.program, "/bin/echo");
+        assert_eq!(launch.args, ["bypass"]);
+        assert_eq!(launch.sandbox, SandboxType::None);
+        Ok(())
+    }
+
+    #[test]
+    fn prepare_launch_honors_escalated_sandbox_request() -> Result<(), Box<dyn std::error::Error>> {
+        let request = command(&["/bin/echo", "escalated"])?;
+        let launch = prepare_launch(
+            &LocalProcessRuntimeConfig {
+                sandbox: LocalProcessSandboxConfig {
+                    enabled: true,
+                    ..LocalProcessSandboxConfig::default()
+                },
+                ..LocalProcessRuntimeConfig::default()
+            },
+            &request,
+            &PermissionProfileSnapshot::read_only(),
+            &assessment(false),
+            SandboxPermissions::RequireEscalated,
+        )?;
+
+        assert_eq!(launch.program, "/bin/echo");
+        assert_eq!(launch.args, ["escalated"]);
+        assert_eq!(launch.sandbox, SandboxType::None);
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn prepare_launch_uses_macos_seatbelt_when_enabled() -> Result<(), Box<dyn std::error::Error>> {
+        let request = command(&["/bin/echo", "sandboxed"])?;
+        let launch = prepare_launch(
+            &LocalProcessRuntimeConfig {
+                sandbox: LocalProcessSandboxConfig {
+                    enabled: true,
+                    ..LocalProcessSandboxConfig::default()
+                },
+                ..LocalProcessRuntimeConfig::default()
+            },
+            &request,
+            &PermissionProfileSnapshot::read_only(),
+            &assessment(false),
+            SandboxPermissions::UseDefault,
+        )?;
+
+        assert_eq!(launch.program, "/usr/bin/sandbox-exec");
+        assert_eq!(launch.sandbox, SandboxType::MacosSeatbelt);
+        assert!(launch.args.iter().any(|arg| arg == "/bin/echo"));
+        Ok(())
     }
 
     #[test]

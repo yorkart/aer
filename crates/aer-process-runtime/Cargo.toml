@@ -19,7 +19,10 @@ aer-exec-policy = { workspace = true }
 aer-execution-orchestrator = { workspace = true }
 aer-work-order = { workspace = true }
 codex-execpolicy = { workspace = true }
+codex-protocol = { workspace = true }
+codex-sandboxing = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
+codex-utils-path-uri = { workspace = true }
 codex-utils-pty = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }

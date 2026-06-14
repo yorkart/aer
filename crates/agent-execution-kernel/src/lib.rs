@@ -140,9 +140,10 @@ impl Kernel {
             }
             PolicyAssessmentDecision::Allow => {
                 self.store.start(&work_order.id)?;
-                let process = self.process_manager.spawn_background_with_options(
-                    &work_order.request,
-                    work_order.id.clone(),
+                let process = self.process_manager.spawn_background_work_order(
+                    &work_order,
+                    &assessment,
+                    request.sandbox_permissions,
                     request.options,
                 )?;
                 self.store

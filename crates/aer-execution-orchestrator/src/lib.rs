@@ -91,7 +91,7 @@ where
                 self.store.start(&work_order.id)?;
                 let runtime = self
                     .runtime
-                    .execute(&work_order, &assessment)
+                    .execute(&work_order, &assessment, request.sandbox_permissions)
                     .map_err(|source| ExecutionOrchestratorError::Runtime(Box::new(source)))?;
                 let work_order = if runtime.exit_code == 0 {
                     self.store
@@ -146,6 +146,7 @@ pub trait ExecutionRuntime {
         &self,
         work_order: &WorkOrder,
         assessment: &PolicyAssessment,
+        sandbox_permissions: SandboxPermissions,
     ) -> Result<RuntimeExecution, Self::Error>;
 }
 
@@ -159,6 +160,7 @@ impl ExecutionRuntime for NoopRuntime {
         &self,
         _work_order: &WorkOrder,
         _assessment: &PolicyAssessment,
+        _sandbox_permissions: SandboxPermissions,
     ) -> Result<RuntimeExecution, Self::Error> {
         Ok(RuntimeExecution {
             exit_code: 0,
