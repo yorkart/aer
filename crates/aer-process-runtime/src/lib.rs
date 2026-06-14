@@ -1,11 +1,20 @@
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::time::Duration;
 
+use aer_events::OutputStream;
+use aer_events::ProcessId;
 use aer_exec_policy::PolicyAssessment;
 use aer_execution_orchestrator::ExecutionRuntime;
 use aer_execution_orchestrator::RuntimeExecution;
+use aer_work_order::CommandRequest;
 use aer_work_order::WorkOrder;
+use aer_work_order::WorkOrderId;
 use codex_utils_pty::DEFAULT_OUTPUT_BYTES_CAP;
+use codex_utils_pty::ProcessHandle;
+use codex_utils_pty::SpawnedProcess;
+use codex_utils_pty::spawn_pipe_process;
 use codex_utils_pty::spawn_pipe_process_no_stdin;
 use serde::Deserialize;
 use serde::Serialize;
@@ -101,6 +110,283 @@ impl LocalProcessRuntime {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct LocalProcessManager {
+    config: LocalProcessRuntimeConfig,
+    state: Arc<Mutex<ProcessManagerState>>,
+    runtime: Arc<tokio::runtime::Runtime>,
+}
+
+impl LocalProcessManager {
+    pub fn new(config: LocalProcessRuntimeConfig) -> Result<Self, LocalProcessRuntimeError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(LocalProcessRuntimeError::CreateRuntime)?;
+        Ok(Self {
+            config,
+            state: Arc::new(Mutex::new(ProcessManagerState::default())),
+            runtime: Arc::new(runtime),
+        })
+    }
+
+    pub fn spawn_background(
+        &self,
+        request: &CommandRequest,
+        work_order_id: WorkOrderId,
+    ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
+        let config = self.config.clone();
+        let request = request.clone();
+        let state = Arc::clone(&self.state);
+        let runtime = Arc::clone(&self.runtime);
+
+        runtime.block_on(async move {
+            let (program, args) = request
+                .argv
+                .split_first()
+                .ok_or(LocalProcessRuntimeError::MissingProgram)?;
+            let env = build_command_env(&request, config.inherit_parent_env);
+            let spawned = spawn_pipe_process(program, args, request.cwd.as_path(), &env, &None)
+                .await
+                .map_err(|source| LocalProcessRuntimeError::Spawn {
+                    message: source.to_string(),
+                })?;
+            let SpawnedProcess {
+                session,
+                stdout_rx,
+                stderr_rx,
+                exit_rx,
+            } = spawned;
+
+            let mut guard = state
+                .lock()
+                .map_err(|_| LocalProcessRuntimeError::ProcessStorePoisoned)?;
+            guard.next_process += 1;
+            let process_id = ProcessId(format!("proc-{}", guard.next_process));
+            let record = ManagedProcessRecord::new(
+                process_id.clone(),
+                work_order_id,
+                request,
+                session,
+                config.output_bytes_cap,
+            );
+            let snapshot = record.snapshot();
+            guard.processes.insert(process_id.0.clone(), record);
+            drop(guard);
+
+            spawn_background_watchers(
+                tokio::runtime::Handle::current(),
+                Arc::clone(&state),
+                process_id,
+                stdout_rx,
+                stderr_rx,
+                exit_rx,
+            );
+            Ok(snapshot)
+        })
+    }
+
+    pub fn list(&self) -> Result<Vec<ManagedProcessSnapshot>, LocalProcessRuntimeError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| LocalProcessRuntimeError::ProcessStorePoisoned)?;
+        Ok(guard
+            .processes
+            .values()
+            .map(ManagedProcessRecord::snapshot)
+            .collect())
+    }
+
+    pub fn get(
+        &self,
+        process_id: &ProcessId,
+    ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| LocalProcessRuntimeError::ProcessStorePoisoned)?;
+        guard
+            .processes
+            .get(&process_id.0)
+            .map(ManagedProcessRecord::snapshot)
+            .ok_or_else(|| LocalProcessRuntimeError::UnknownProcess(process_id.0.clone()))
+    }
+
+    pub fn read_output(
+        &self,
+        process_id: &ProcessId,
+    ) -> Result<ManagedProcessOutput, LocalProcessRuntimeError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| LocalProcessRuntimeError::ProcessStorePoisoned)?;
+        guard
+            .processes
+            .get(&process_id.0)
+            .map(ManagedProcessRecord::output)
+            .ok_or_else(|| LocalProcessRuntimeError::UnknownProcess(process_id.0.clone()))
+    }
+
+    pub fn write_stdin(
+        &self,
+        process_id: &ProcessId,
+        bytes: Vec<u8>,
+    ) -> Result<(), LocalProcessRuntimeError> {
+        let sender = {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| LocalProcessRuntimeError::ProcessStorePoisoned)?;
+            let record = guard
+                .processes
+                .get(&process_id.0)
+                .ok_or_else(|| LocalProcessRuntimeError::UnknownProcess(process_id.0.clone()))?;
+            if record.status != ManagedProcessStatus::Running {
+                return Err(LocalProcessRuntimeError::ProcessNotRunning(
+                    process_id.0.clone(),
+                ));
+            }
+            record.handle.writer_sender()
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(LocalProcessRuntimeError::CreateRuntime)?;
+        runtime
+            .block_on(sender.send(bytes))
+            .map_err(|_| LocalProcessRuntimeError::WriteStdin(process_id.0.clone()))
+    }
+
+    pub fn close_stdin(&self, process_id: &ProcessId) -> Result<(), LocalProcessRuntimeError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| LocalProcessRuntimeError::ProcessStorePoisoned)?;
+        let record = guard
+            .processes
+            .get(&process_id.0)
+            .ok_or_else(|| LocalProcessRuntimeError::UnknownProcess(process_id.0.clone()))?;
+        record.handle.close_stdin();
+        Ok(())
+    }
+
+    pub fn terminate(
+        &self,
+        process_id: &ProcessId,
+    ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| LocalProcessRuntimeError::ProcessStorePoisoned)?;
+        let record = guard
+            .processes
+            .get_mut(&process_id.0)
+            .ok_or_else(|| LocalProcessRuntimeError::UnknownProcess(process_id.0.clone()))?;
+        record.handle.terminate();
+        record.status = ManagedProcessStatus::Terminated;
+        record.exit_code = record.exit_code.or(Some(130));
+        Ok(record.snapshot())
+    }
+}
+
+#[derive(Debug, Default)]
+struct ProcessManagerState {
+    next_process: u64,
+    processes: HashMap<String, ManagedProcessRecord>,
+}
+
+#[derive(Debug)]
+struct ManagedProcessRecord {
+    id: ProcessId,
+    work_order_id: WorkOrderId,
+    command: CommandRequest,
+    handle: ProcessHandle,
+    status: ManagedProcessStatus,
+    exit_code: Option<i32>,
+    output_cap: usize,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    stdout_truncated: bool,
+    stderr_truncated: bool,
+}
+
+impl ManagedProcessRecord {
+    fn new(
+        id: ProcessId,
+        work_order_id: WorkOrderId,
+        command: CommandRequest,
+        handle: ProcessHandle,
+        output_cap: usize,
+    ) -> Self {
+        Self {
+            id,
+            work_order_id,
+            command,
+            handle,
+            status: ManagedProcessStatus::Running,
+            exit_code: None,
+            output_cap,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            stdout_truncated: false,
+            stderr_truncated: false,
+        }
+    }
+
+    fn snapshot(&self) -> ManagedProcessSnapshot {
+        ManagedProcessSnapshot {
+            id: self.id.clone(),
+            work_order_id: self.work_order_id.clone(),
+            argv: self.command.argv.clone(),
+            status: self.status,
+            exit_code: self.exit_code,
+            output_truncated: self.stdout_truncated || self.stderr_truncated,
+        }
+    }
+
+    fn output(&self) -> ManagedProcessOutput {
+        ManagedProcessOutput {
+            stdout: String::from_utf8_lossy(&self.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&self.stderr).into_owned(),
+            output_truncated: self.stdout_truncated || self.stderr_truncated,
+        }
+    }
+
+    fn append_output(&mut self, stream: OutputStream, chunk: &[u8]) {
+        let (bytes, truncated) = match stream {
+            OutputStream::Stdout => (&mut self.stdout, &mut self.stdout_truncated),
+            OutputStream::Stderr => (&mut self.stderr, &mut self.stderr_truncated),
+        };
+        append_capped(bytes, truncated, chunk, self.output_cap);
+    }
+}
+
+#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManagedProcessStatus {
+    Running,
+    Exited,
+    Terminated,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ManagedProcessSnapshot {
+    pub id: ProcessId,
+    pub work_order_id: WorkOrderId,
+    pub argv: Vec<String>,
+    pub status: ManagedProcessStatus,
+    pub exit_code: Option<i32>,
+    pub output_truncated: bool,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ManagedProcessOutput {
+    pub stdout: String,
+    pub stderr: String,
+    pub output_truncated: bool,
+}
+
 impl ExecutionRuntime for LocalProcessRuntime {
     type Error = LocalProcessRuntimeError;
 
@@ -127,6 +413,14 @@ pub enum LocalProcessRuntimeError {
     Spawn { message: String },
     #[error("failed to join output collection task: {0}")]
     JoinOutput(#[from] JoinError),
+    #[error("process store mutex was poisoned")]
+    ProcessStorePoisoned,
+    #[error("unknown process id: {0}")]
+    UnknownProcess(String),
+    #[error("process is not running: {0}")]
+    ProcessNotRunning(String),
+    #[error("failed to write stdin for process: {0}")]
+    WriteStdin(String),
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -170,13 +464,94 @@ async fn join_output(
 }
 
 fn build_env(work_order: &WorkOrder, inherit_parent_env: bool) -> HashMap<String, String> {
+    build_command_env(&work_order.request, inherit_parent_env)
+}
+
+fn build_command_env(
+    command_request: &CommandRequest,
+    inherit_parent_env: bool,
+) -> HashMap<String, String> {
     let mut env = if inherit_parent_env {
         std::env::vars().collect()
     } else {
         HashMap::new()
     };
-    env.extend(work_order.request.env.clone());
+    env.extend(command_request.env.clone());
     env
+}
+
+fn append_capped(bytes: &mut Vec<u8>, truncated: &mut bool, chunk: &[u8], cap: usize) {
+    if bytes.len() >= cap {
+        *truncated = true;
+        return;
+    }
+
+    let remaining = cap - bytes.len();
+    if chunk.len() > remaining {
+        bytes.extend_from_slice(&chunk[..remaining]);
+        *truncated = true;
+    } else {
+        bytes.extend_from_slice(chunk);
+    }
+}
+
+fn spawn_background_watchers(
+    handle: tokio::runtime::Handle,
+    state: Arc<Mutex<ProcessManagerState>>,
+    process_id: ProcessId,
+    mut stdout_rx: mpsc::Receiver<Vec<u8>>,
+    mut stderr_rx: mpsc::Receiver<Vec<u8>>,
+    exit_rx: tokio::sync::oneshot::Receiver<i32>,
+) {
+    let stdout_state = Arc::clone(&state);
+    let stdout_process_id = process_id.clone();
+    handle.spawn(async move {
+        while let Some(chunk) = stdout_rx.recv().await {
+            append_process_output(
+                &stdout_state,
+                &stdout_process_id,
+                OutputStream::Stdout,
+                &chunk,
+            );
+        }
+    });
+
+    let stderr_state = Arc::clone(&state);
+    let stderr_process_id = process_id.clone();
+    handle.spawn(async move {
+        while let Some(chunk) = stderr_rx.recv().await {
+            append_process_output(
+                &stderr_state,
+                &stderr_process_id,
+                OutputStream::Stderr,
+                &chunk,
+            );
+        }
+    });
+
+    handle.spawn(async move {
+        let exit_code = exit_rx.await.unwrap_or(-1);
+        if let Ok(mut guard) = state.lock()
+            && let Some(record) = guard.processes.get_mut(&process_id.0)
+            && record.status == ManagedProcessStatus::Running
+        {
+            record.status = ManagedProcessStatus::Exited;
+            record.exit_code = Some(exit_code);
+        }
+    });
+}
+
+fn append_process_output(
+    state: &Arc<Mutex<ProcessManagerState>>,
+    process_id: &ProcessId,
+    stream: OutputStream,
+    chunk: &[u8],
+) {
+    if let Ok(mut guard) = state.lock()
+        && let Some(record) = guard.processes.get_mut(&process_id.0)
+    {
+        record.append_output(stream, chunk);
+    }
 }
 
 #[cfg(test)]
@@ -189,6 +564,7 @@ mod tests {
     use aer_work_order::ExecutionMode;
     use aer_work_order::InMemoryWorkOrderStore;
     use aer_work_order::PermissionProfileSnapshot;
+    use aer_work_order::WorkOrderId;
     use aer_work_order::WorkOrderStatus;
     use codex_execpolicy::Policy;
     use codex_utils_absolute_path::AbsolutePathBuf;
@@ -268,5 +644,72 @@ mod tests {
         assert_eq!(runtime.stdout, "abcd");
         assert!(runtime.output_truncated);
         Ok(())
+    }
+
+    #[test]
+    fn manager_spawns_and_lists_background_process() -> Result<(), Box<dyn std::error::Error>> {
+        let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
+        let snapshot = manager.spawn_background(
+            &command(&["/bin/echo", "hello"])?,
+            WorkOrderId("wo-test".to_string()),
+        )?;
+
+        assert_eq!(snapshot.status, ManagedProcessStatus::Running);
+        assert_eq!(manager.list()?.len(), 1);
+
+        wait_until(|| {
+            manager
+                .get(&snapshot.id)
+                .is_ok_and(|snapshot| snapshot.status == ManagedProcessStatus::Exited)
+        });
+        let output = manager.read_output(&snapshot.id)?;
+        assert_eq!(output.stdout, "hello\n");
+        Ok(())
+    }
+
+    #[test]
+    fn manager_writes_stdin_to_background_process() -> Result<(), Box<dyn std::error::Error>> {
+        let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
+        let snapshot = manager
+            .spawn_background(&command(&["/bin/cat"])?, WorkOrderId("wo-test".to_string()))?;
+
+        manager.write_stdin(&snapshot.id, b"hello\n".to_vec())?;
+        manager.close_stdin(&snapshot.id)?;
+
+        wait_until(|| {
+            manager
+                .read_output(&snapshot.id)
+                .is_ok_and(|output| output.stdout.contains("hello"))
+        });
+        wait_until(|| {
+            manager
+                .get(&snapshot.id)
+                .is_ok_and(|snapshot| snapshot.status == ManagedProcessStatus::Exited)
+        });
+        let output = manager.read_output(&snapshot.id)?;
+        assert_eq!(output.stdout, "hello\n");
+        Ok(())
+    }
+
+    #[test]
+    fn manager_terminates_background_process() -> Result<(), Box<dyn std::error::Error>> {
+        let manager = LocalProcessManager::new(LocalProcessRuntimeConfig::default())?;
+        let snapshot = manager.spawn_background(
+            &command(&["/bin/sh", "-c", "sleep 5"])?,
+            WorkOrderId("wo-test".to_string()),
+        )?;
+
+        let terminated = manager.terminate(&snapshot.id)?;
+        assert_eq!(terminated.status, ManagedProcessStatus::Terminated);
+        Ok(())
+    }
+
+    fn wait_until(mut condition: impl FnMut() -> bool) {
+        for _ in 0..50 {
+            if condition() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 }

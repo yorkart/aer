@@ -47,6 +47,7 @@ dependencies = [
 name = "aer-process-runtime"
 version = "0.0.0"
 dependencies = [
+ "aer-events",
  "aer-exec-policy",
  "aer-execution-orchestrator",
  "aer-work-order",

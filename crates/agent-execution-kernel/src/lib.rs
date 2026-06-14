@@ -14,8 +14,12 @@ pub mod prelude {
     pub use aer_execution_orchestrator::ExecutionOrchestrator;
     pub use aer_execution_orchestrator::NoopRuntime;
     pub use aer_execution_orchestrator::RuntimeExecution;
+    pub use aer_process_runtime::LocalProcessManager;
     pub use aer_process_runtime::LocalProcessRuntime;
     pub use aer_process_runtime::LocalProcessRuntimeConfig;
+    pub use aer_process_runtime::ManagedProcessOutput;
+    pub use aer_process_runtime::ManagedProcessSnapshot;
+    pub use aer_process_runtime::ManagedProcessStatus;
     pub use aer_work_order::CommandRequest;
     pub use aer_work_order::InMemoryWorkOrderStore;
     pub use aer_work_order::PermissionProfileSnapshot;
