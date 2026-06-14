@@ -157,12 +157,18 @@ impl Kernel {
             }
             PolicyAssessmentDecision::Allow => {
                 self.store.start(&work_order.id)?;
-                let process = self.process_manager.spawn_background_work_order(
+                let process = match self.process_manager.spawn_background_work_order(
                     &work_order,
                     &assessment,
                     request.sandbox_permissions,
                     request.options,
-                )?;
+                ) {
+                    Ok(process) => process,
+                    Err(error) => {
+                        let _ = self.store.fail(&work_order.id, Some(error.to_string()));
+                        return Err(error.into());
+                    }
+                };
                 self.store
                     .record_process_state(&work_order.id, process.id.clone(), "running")?;
                 let work_order = self.store.get(&work_order.id)?;
@@ -189,12 +195,18 @@ impl Kernel {
             bypass_sandbox: false,
         };
         self.store.start(&work_order.id)?;
-        let process = self.process_manager.spawn_background_work_order(
+        let process = match self.process_manager.spawn_background_work_order(
             &work_order,
             &assessment,
             work_order.sandbox_permissions,
             options,
-        )?;
+        ) {
+            Ok(process) => process,
+            Err(error) => {
+                let _ = self.store.fail(&work_order.id, Some(error.to_string()));
+                return Err(error.into());
+            }
+        };
         self.store
             .record_process_state(&work_order.id, process.id.clone(), "running")?;
         let work_order = self.store.get(&work_order.id)?;
@@ -620,6 +632,36 @@ mod tests {
 
         kernel.terminate_process(&process.id)?;
         assert!(kernel.list_background_terminals()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn kernel_marks_work_order_failed_when_background_spawn_fails() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+
+        let error = kernel
+            .spawn_process(
+                BackgroundSpawnRequest::new(
+                    command(
+                        &["/definitely/missing/aer-executable"],
+                        ExecutionMode::NonInteractive,
+                    )?,
+                    PermissionProfileSnapshot::read_only(),
+                )
+                .with_approval_mode(ApprovalMode::Never),
+            )
+            .unwrap_err();
+
+        assert!(matches!(error, KernelError::Process(_)));
+        let work_orders = kernel.list_work_orders()?;
+        assert_eq!(work_orders.len(), 1);
+        assert_eq!(work_orders[0].status, WorkOrderStatus::Failed);
+        let events = kernel.work_order_events(&work_orders[0].id)?;
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
+        );
         Ok(())
     }
 
