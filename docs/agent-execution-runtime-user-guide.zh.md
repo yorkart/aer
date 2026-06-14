@@ -164,7 +164,6 @@ use aer_protocol::ExecCommandRequest;
 use aer_execution::CommandRequest;
 use aer_execution::ExecutionMode;
 use aer_execution::PermissionProfileSnapshot;
-use codex_protocol::models::SandboxPermissions;
 
 let command = CommandRequest::new(
     "session-1",
@@ -178,7 +177,6 @@ let mut request = ExecCommandRequest::new(
     PermissionProfileSnapshot::read_only(),
 );
 request.approval_mode = ApprovalMode::Never;
-request.sandbox_permissions = SandboxPermissions::UseDefault;
 
 let response = adapter.exec_command(request)?;
 ```

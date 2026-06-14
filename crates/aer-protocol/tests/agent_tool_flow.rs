@@ -14,7 +14,6 @@ use aer_protocol::ProtocolTerminalSize;
 use aer_protocol::ResolveApprovalResponse;
 use aer_protocol::SessionDiffSnapshot;
 use aer_protocol::SpawnProcessResponse;
-use codex_protocol::models::SandboxPermissions;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde_json::json;
 use support::mock_agent::ApplyPatchToolResponse;
@@ -38,7 +37,6 @@ fn exec_request_json(
         "command": command_json(session, argv, ExecutionMode::NonInteractive),
         "permission_snapshot": session.permission_snapshot(),
         "approval_mode": approval_mode,
-        "sandbox_permissions": SandboxPermissions::UseDefault,
     })
 }
 
@@ -51,7 +49,6 @@ fn spawn_request_json(
         "command": command_json(session, argv, ExecutionMode::NonInteractive),
         "permission_snapshot": session.permission_snapshot(),
         "approval_mode": approval_mode,
-        "sandbox_permissions": SandboxPermissions::UseDefault,
         "options": ProcessSpawnOptions {
             mode: aer_protocol::ManagedProcessMode::Pipe,
             terminal_size: ProtocolTerminalSize::default(),

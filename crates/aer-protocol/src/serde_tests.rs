@@ -1,5 +1,5 @@
 use aer_execution::ExecutionMode;
-use aer_execution_orchestrator::ExecutionRequest;
+use agent_execution_runtime::CommandExecutionRequest;
 use codex_utils_absolute_path::AbsolutePathBuf;
 
 use crate::ApprovalDecision;
@@ -31,7 +31,7 @@ fn command() -> CommandRequest {
 #[test]
 fn exec_request_converts_to_runtime_request() {
     let request = ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
-    let runtime_request = ExecutionRequest::from(request);
+    let runtime_request = CommandExecutionRequest::from(request);
     assert_eq!(runtime_request.command.argv, ["/bin/echo", "hello"]);
     assert_eq!(runtime_request.approval_mode, ApprovalMode::OnRequest);
 }

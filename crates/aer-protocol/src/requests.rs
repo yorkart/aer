@@ -2,12 +2,11 @@ use aer_exec_policy::ApprovalMode;
 use aer_execution::CommandRequest;
 use aer_execution::ExecutionStoreSnapshot;
 use aer_execution::PermissionProfileSnapshot;
-use aer_execution_orchestrator::ExecutionRequest;
 use aer_process_runtime::ManagedProcessMode;
 use aer_process_runtime::ManagedProcessOptions;
 use aer_process_runtime::TerminalSize;
+use agent_execution_runtime::CommandExecutionRequest;
 use agent_execution_runtime::ManagedSpawnRequest;
-use codex_protocol::models::SandboxPermissions;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -20,7 +19,6 @@ pub struct ExecCommandRequest {
     pub command: CommandRequest,
     pub permission_snapshot: PermissionProfileSnapshot,
     pub approval_mode: ApprovalMode,
-    pub sandbox_permissions: SandboxPermissions,
 }
 
 impl ExecCommandRequest {
@@ -29,18 +27,16 @@ impl ExecCommandRequest {
             command,
             permission_snapshot,
             approval_mode: ApprovalMode::OnRequest,
-            sandbox_permissions: SandboxPermissions::UseDefault,
         }
     }
 }
 
-impl From<ExecCommandRequest> for ExecutionRequest {
+impl From<ExecCommandRequest> for CommandExecutionRequest {
     fn from(value: ExecCommandRequest) -> Self {
         Self {
             command: value.command,
             permission_snapshot: value.permission_snapshot,
             approval_mode: value.approval_mode,
-            sandbox_permissions: value.sandbox_permissions,
         }
     }
 }
@@ -50,7 +46,6 @@ pub struct SpawnProcessRequest {
     pub command: CommandRequest,
     pub permission_snapshot: PermissionProfileSnapshot,
     pub approval_mode: ApprovalMode,
-    pub sandbox_permissions: SandboxPermissions,
     pub options: ProcessSpawnOptions,
 }
 
@@ -60,7 +55,6 @@ impl SpawnProcessRequest {
             command,
             permission_snapshot,
             approval_mode: ApprovalMode::OnRequest,
-            sandbox_permissions: SandboxPermissions::UseDefault,
             options: ProcessSpawnOptions::default(),
         }
     }
@@ -72,7 +66,6 @@ impl From<SpawnProcessRequest> for ManagedSpawnRequest {
             command: value.command,
             permission_snapshot: value.permission_snapshot,
             approval_mode: value.approval_mode,
-            sandbox_permissions: value.sandbox_permissions,
             options: value.options.into(),
         }
     }
