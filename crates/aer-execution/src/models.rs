@@ -4,9 +4,9 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use aer_events::ApprovalDecision;
+pub use aer_events::ExecutionId;
 use aer_events::ProcessId;
 use aer_events::RuntimeEvent;
-pub use aer_events::WorkOrderId;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::models::PermissionProfile;
@@ -77,7 +77,7 @@ pub enum ExecutionMode {
 
 #[derive(Debug, Clone, Copy, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum WorkOrderStatus {
+pub enum ExecutionStatus {
     Created,
     AwaitingApproval,
     Approved,
@@ -88,7 +88,7 @@ pub enum WorkOrderStatus {
     Failed,
 }
 
-impl WorkOrderStatus {
+impl ExecutionStatus {
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
@@ -111,20 +111,20 @@ impl WorkOrderStatus {
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkOrder {
-    pub id: WorkOrderId,
+pub struct Execution {
+    pub id: ExecutionId,
     pub request: CommandRequest,
     pub permission_snapshot: PermissionProfileSnapshot,
     #[serde(default)]
     pub sandbox_permissions: SandboxPermissions,
-    pub status: WorkOrderStatus,
+    pub status: ExecutionStatus,
     pub created_at_ms: u128,
     pub updated_at_ms: u128,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ApprovalRecord {
-    pub work_order_id: WorkOrderId,
+    pub execution_id: ExecutionId,
     pub decision: ApprovalDecision,
     pub reason: Option<String>,
     pub created_at_ms: u128,
@@ -132,7 +132,7 @@ pub struct ApprovalRecord {
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProcessAuditRecord {
-    pub work_order_id: WorkOrderId,
+    pub execution_id: ExecutionId,
     pub process_id: ProcessId,
     pub last_state: Option<String>,
     pub exit_code: Option<i32>,
@@ -144,13 +144,13 @@ pub struct ProcessAuditRecord {
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkOrderAuditTrail {
-    pub work_order: WorkOrder,
+pub struct ExecutionAuditTrail {
+    pub execution: Execution,
     pub events: Vec<RuntimeEvent>,
     pub approvals: Vec<ApprovalRecord>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkOrderStoreSnapshot {
-    pub work_orders: Vec<WorkOrderAuditTrail>,
+pub struct ExecutionStoreSnapshot {
+    pub executions: Vec<ExecutionAuditTrail>,
 }

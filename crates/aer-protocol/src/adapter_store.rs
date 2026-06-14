@@ -2,84 +2,82 @@ use agent_execution_runtime::RuntimeError;
 
 use crate::AckResponse;
 use crate::ApprovalRecordsResponse;
-use crate::ListWorkOrdersResponse;
+use crate::ExecutionEventsResponse;
+use crate::ExecutionIdRequest;
+use crate::ExecutionResponse;
+use crate::ExecutionStoreSnapshotRequest;
+use crate::ExecutionStoreSnapshotResponse;
+use crate::ListExecutionsResponse;
 use crate::ProcessAuditRecordsResponse;
 use crate::RuntimeSnapshotResponse;
-use crate::WorkOrderEventsResponse;
-use crate::WorkOrderIdRequest;
-use crate::WorkOrderResponse;
-use crate::WorkOrderStoreSnapshotRequest;
-use crate::WorkOrderStoreSnapshotResponse;
 
 use super::RuntimeProtocolAdapter;
 
 impl<'a> RuntimeProtocolAdapter<'a> {
     pub fn snapshot(&self) -> Result<RuntimeSnapshotResponse, RuntimeError> {
         Ok(RuntimeSnapshotResponse {
-            work_orders: self.runtime.list_work_orders()?,
+            executions: self.runtime.list_executions()?,
             processes: self.runtime.list_processes()?,
             terminals: self.runtime.list_terminals()?,
         })
     }
 
-    pub fn list_work_orders(&self) -> Result<ListWorkOrdersResponse, RuntimeError> {
-        Ok(ListWorkOrdersResponse {
-            work_orders: self.runtime.list_work_orders()?,
+    pub fn list_executions(&self) -> Result<ListExecutionsResponse, RuntimeError> {
+        Ok(ListExecutionsResponse {
+            executions: self.runtime.list_executions()?,
         })
     }
 
-    pub fn get_work_order(
+    pub fn get_execution(
         &self,
-        request: WorkOrderIdRequest,
-    ) -> Result<WorkOrderResponse, RuntimeError> {
-        Ok(WorkOrderResponse {
-            work_order: self.runtime.get_work_order(&request.work_order_id)?,
+        request: ExecutionIdRequest,
+    ) -> Result<ExecutionResponse, RuntimeError> {
+        Ok(ExecutionResponse {
+            execution: self.runtime.get_execution(&request.execution_id)?,
         })
     }
 
-    pub fn work_order_events(
+    pub fn execution_events(
         &self,
-        request: WorkOrderIdRequest,
-    ) -> Result<WorkOrderEventsResponse, RuntimeError> {
-        Ok(WorkOrderEventsResponse {
-            events: self.runtime.work_order_events(&request.work_order_id)?,
+        request: ExecutionIdRequest,
+    ) -> Result<ExecutionEventsResponse, RuntimeError> {
+        Ok(ExecutionEventsResponse {
+            events: self.runtime.execution_events(&request.execution_id)?,
         })
     }
 
-    pub fn work_order_store_snapshot(
-        &self,
-    ) -> Result<WorkOrderStoreSnapshotResponse, RuntimeError> {
-        Ok(WorkOrderStoreSnapshotResponse {
-            snapshot: self.runtime.work_order_store_snapshot()?,
+    pub fn execution_store_snapshot(&self) -> Result<ExecutionStoreSnapshotResponse, RuntimeError> {
+        Ok(ExecutionStoreSnapshotResponse {
+            snapshot: self.runtime.execution_store_snapshot()?,
         })
     }
 
-    pub fn replace_work_order_store_snapshot(
+    pub fn replace_execution_store_snapshot(
         &self,
-        request: WorkOrderStoreSnapshotRequest,
+        request: ExecutionStoreSnapshotRequest,
     ) -> Result<AckResponse, RuntimeError> {
         self.runtime
-            .replace_work_order_store_snapshot(request.snapshot)?;
+            .replace_execution_store_snapshot(request.snapshot)?;
         Ok(AckResponse::OK)
     }
 
     pub fn approval_records(
         &self,
-        request: WorkOrderIdRequest,
+        request: ExecutionIdRequest,
     ) -> Result<ApprovalRecordsResponse, RuntimeError> {
         Ok(ApprovalRecordsResponse {
-            records: self.runtime.approval_records(&request.work_order_id)?,
+            records: self.runtime.approval_records(&request.execution_id)?,
         })
     }
 
-    pub fn work_order_process_records(
+    pub fn execution_process_records(
         &self,
-        request: WorkOrderIdRequest,
+        request: ExecutionIdRequest,
     ) -> Result<ProcessAuditRecordsResponse, RuntimeError> {
         Ok(ProcessAuditRecordsResponse {
             records: self
                 .runtime
-                .work_order_process_records(&request.work_order_id)?,
+                .execution_process_records(&request.execution_id)?,
         })
     }
 

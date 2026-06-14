@@ -19,7 +19,7 @@ aer-events = { workspace = true }
 aer-exec-policy = { workspace = true }
 aer-execution-orchestrator = { workspace = true }
 aer-process-runtime = { workspace = true }
-aer-work-order = { workspace = true }
+aer-execution = { workspace = true }
 agent-execution-runtime = { workspace = true }
 codex-protocol = { workspace = true }
 codex-utils-absolute-path = { workspace = true }

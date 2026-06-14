@@ -1,12 +1,12 @@
 use aer_exec_policy::PolicyAssessment;
+use aer_execution::ApprovalRecord;
+use aer_execution::Execution;
+use aer_execution::ExecutionStoreSnapshot;
+use aer_execution::ProcessAuditRecord;
 use aer_execution_orchestrator::ExecutionSubmission;
 use aer_execution_orchestrator::RuntimeExecution;
 use aer_process_runtime::ManagedProcessOutput;
 use aer_process_runtime::ManagedProcessSnapshot;
-use aer_work_order::ApprovalRecord;
-use aer_work_order::ProcessAuditRecord;
-use aer_work_order::WorkOrder;
-use aer_work_order::WorkOrderStoreSnapshot;
 use agent_execution_runtime::ManagedSpawnSubmission;
 use agent_execution_runtime::TerminalInfo;
 use serde::Deserialize;
@@ -16,7 +16,7 @@ use crate::RuntimeEvent;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExecCommandResponse {
-    pub work_order: WorkOrder,
+    pub execution: Execution,
     pub assessment: PolicyAssessment,
     pub runtime: Option<RuntimeExecution>,
 }
@@ -24,7 +24,7 @@ pub struct ExecCommandResponse {
 impl From<ExecutionSubmission> for ExecCommandResponse {
     fn from(value: ExecutionSubmission) -> Self {
         Self {
-            work_order: value.work_order,
+            execution: value.execution,
             assessment: value.assessment,
             runtime: value.runtime,
         }
@@ -33,7 +33,7 @@ impl From<ExecutionSubmission> for ExecCommandResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpawnProcessResponse {
-    pub work_order: WorkOrder,
+    pub execution: Execution,
     pub assessment: PolicyAssessment,
     pub process: Option<ManagedProcessSnapshot>,
 }
@@ -41,7 +41,7 @@ pub struct SpawnProcessResponse {
 impl From<ManagedSpawnSubmission> for SpawnProcessResponse {
     fn from(value: ManagedSpawnSubmission) -> Self {
         Self {
-            work_order: value.work_order,
+            execution: value.execution,
             assessment: value.assessment,
             process: value.process,
         }
@@ -70,29 +70,29 @@ pub struct ListTerminalsResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeSnapshotResponse {
-    pub work_orders: Vec<WorkOrder>,
+    pub executions: Vec<Execution>,
     pub processes: Vec<ManagedProcessSnapshot>,
     pub terminals: Vec<TerminalInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorkOrderResponse {
-    pub work_order: WorkOrder,
+pub struct ExecutionResponse {
+    pub execution: Execution,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListWorkOrdersResponse {
-    pub work_orders: Vec<WorkOrder>,
+pub struct ListExecutionsResponse {
+    pub executions: Vec<Execution>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorkOrderEventsResponse {
+pub struct ExecutionEventsResponse {
     pub events: Vec<RuntimeEvent>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorkOrderStoreSnapshotResponse {
-    pub snapshot: WorkOrderStoreSnapshot,
+pub struct ExecutionStoreSnapshotResponse {
+    pub snapshot: ExecutionStoreSnapshot,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,7 +107,7 @@ pub struct ProcessAuditRecordsResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResolveApprovalResponse {
-    pub work_order: WorkOrder,
+    pub execution: Execution,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]

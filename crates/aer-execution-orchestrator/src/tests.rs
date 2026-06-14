@@ -1,10 +1,10 @@
 use aer_exec_policy::PolicyAssessment;
 use aer_exec_policy::PolicyAssessmentDecision;
-use aer_work_order::CommandRequest;
-use aer_work_order::ExecutionMode;
-use aer_work_order::PermissionProfileSnapshot;
-use aer_work_order::WorkOrder;
-use aer_work_order::WorkOrderStatus;
+use aer_execution::CommandRequest;
+use aer_execution::Execution;
+use aer_execution::ExecutionMode;
+use aer_execution::ExecutionStatus;
+use aer_execution::PermissionProfileSnapshot;
 use codex_execpolicy::Policy;
 use codex_execpolicy::PolicyParser;
 use codex_protocol::models::SandboxPermissions;
@@ -17,7 +17,7 @@ use crate::ExecutionRequest;
 use crate::ExecutionRuntime;
 use crate::NoopRuntime;
 use crate::RuntimeExecution;
-use aer_work_order::InMemoryWorkOrderStore;
+use aer_execution::InMemoryExecutionStore;
 
 fn command(argv: &[&str]) -> Result<CommandRequest, Box<dyn std::error::Error>> {
     Ok(CommandRequest::new(
@@ -46,7 +46,7 @@ impl ExecutionRuntime for FailingRuntime {
 
     fn execute(
         &self,
-        _work_order: &WorkOrder,
+        _execution: &Execution,
         _assessment: &PolicyAssessment,
         _sandbox_permissions: SandboxPermissions,
     ) -> Result<RuntimeExecution, Self::Error> {
@@ -57,7 +57,7 @@ impl ExecutionRuntime for FailingRuntime {
 #[test]
 fn allowed_command_runs_runtime_and_completes() -> Result<(), Box<dyn std::error::Error>> {
     let orchestrator = ExecutionOrchestrator::new(
-        InMemoryWorkOrderStore::default(),
+        InMemoryExecutionStore::default(),
         policy(r#"prefix_rule(pattern = ["echo"], decision = "allow")"#)?,
         NoopRuntime,
     );
@@ -66,7 +66,7 @@ fn allowed_command_runs_runtime_and_completes() -> Result<(), Box<dyn std::error
         PermissionProfileSnapshot::read_only(),
     ))?;
 
-    assert_eq!(submission.work_order.status, WorkOrderStatus::Completed);
+    assert_eq!(submission.execution.status, ExecutionStatus::Completed);
     assert_eq!(submission.runtime.map(|runtime| runtime.exit_code), Some(0));
     assert_eq!(
         submission.assessment.decision,
@@ -76,9 +76,9 @@ fn allowed_command_runs_runtime_and_completes() -> Result<(), Box<dyn std::error
 }
 
 #[test]
-fn submit_marks_work_order_failed_when_runtime_errors() -> Result<(), Box<dyn std::error::Error>> {
+fn submit_marks_execution_failed_when_runtime_errors() -> Result<(), Box<dyn std::error::Error>> {
     let orchestrator = ExecutionOrchestrator::new(
-        InMemoryWorkOrderStore::default(),
+        InMemoryExecutionStore::default(),
         policy(r#"prefix_rule(pattern = ["echo"], decision = "allow")"#)?,
         FailingRuntime,
     );
@@ -91,35 +91,35 @@ fn submit_marks_work_order_failed_when_runtime_errors() -> Result<(), Box<dyn st
         .unwrap_err();
 
     assert!(matches!(error, ExecutionOrchestratorError::Runtime(_)));
-    let work_orders = orchestrator.store().list()?;
-    assert_eq!(work_orders.len(), 1);
-    assert_eq!(work_orders[0].status, WorkOrderStatus::Failed);
+    let executions = orchestrator.store().list()?;
+    assert_eq!(executions.len(), 1);
+    assert_eq!(executions[0].status, ExecutionStatus::Failed);
     Ok(())
 }
 
 #[test]
-fn run_approved_marks_work_order_failed_when_runtime_errors()
+fn run_approved_marks_execution_failed_when_runtime_errors()
 -> Result<(), Box<dyn std::error::Error>> {
-    let store = InMemoryWorkOrderStore::default();
-    let work_order = store.create(
+    let store = InMemoryExecutionStore::default();
+    let execution = store.create(
         command(&["echo", "hello"])?,
         PermissionProfileSnapshot::read_only(),
     )?;
-    store.request_approval(&work_order.id, "needs approval")?;
-    store.resolve_approval(&work_order.id, aer_events::ApprovalDecision::Approved, None)?;
+    store.request_approval(&execution.id, "needs approval")?;
+    store.resolve_approval(&execution.id, aer_events::ApprovalDecision::Approved, None)?;
     let orchestrator = ExecutionOrchestrator::new(store.clone(), Policy::empty(), FailingRuntime);
 
-    let error = orchestrator.run_approved(&work_order.id).unwrap_err();
+    let error = orchestrator.run_approved(&execution.id).unwrap_err();
 
     assert!(matches!(error, ExecutionOrchestratorError::Runtime(_)));
-    assert_eq!(store.get(&work_order.id)?.status, WorkOrderStatus::Failed);
+    assert_eq!(store.get(&execution.id)?.status, ExecutionStatus::Failed);
     Ok(())
 }
 
 #[test]
-fn forbidden_command_becomes_denied_work_order() -> Result<(), Box<dyn std::error::Error>> {
+fn forbidden_command_becomes_denied_execution() -> Result<(), Box<dyn std::error::Error>> {
     let orchestrator = ExecutionOrchestrator::new(
-        InMemoryWorkOrderStore::default(),
+        InMemoryExecutionStore::default(),
         policy(r#"prefix_rule(pattern = ["rm", "-rf"], decision = "forbidden")"#)?,
         NoopRuntime,
     );
@@ -128,7 +128,7 @@ fn forbidden_command_becomes_denied_work_order() -> Result<(), Box<dyn std::erro
         PermissionProfileSnapshot::read_only(),
     ))?;
 
-    assert_eq!(submission.work_order.status, WorkOrderStatus::Denied);
+    assert_eq!(submission.execution.status, ExecutionStatus::Denied);
     assert!(submission.runtime.is_none());
     assert_eq!(
         submission.assessment.decision,
@@ -140,7 +140,7 @@ fn forbidden_command_becomes_denied_work_order() -> Result<(), Box<dyn std::erro
 #[test]
 fn prompt_command_waits_for_approval() -> Result<(), Box<dyn std::error::Error>> {
     let orchestrator = ExecutionOrchestrator::new(
-        InMemoryWorkOrderStore::default(),
+        InMemoryExecutionStore::default(),
         policy(r#"prefix_rule(pattern = ["git", "push"], decision = "prompt")"#)?,
         NoopRuntime,
     );
@@ -150,8 +150,8 @@ fn prompt_command_waits_for_approval() -> Result<(), Box<dyn std::error::Error>>
     ))?;
 
     assert_eq!(
-        submission.work_order.status,
-        WorkOrderStatus::AwaitingApproval
+        submission.execution.status,
+        ExecutionStatus::AwaitingApproval
     );
     assert!(submission.runtime.is_none());
     assert_eq!(

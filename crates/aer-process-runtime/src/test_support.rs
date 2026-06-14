@@ -2,8 +2,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use aer_exec_policy::PolicyAssessment;
-use aer_work_order::CommandRequest;
-use aer_work_order::ExecutionMode;
+use aer_execution::CommandRequest;
+use aer_execution::ExecutionMode;
 use codex_network_proxy::ConfigReloader;
 use codex_network_proxy::ConfigReloaderFuture;
 use codex_network_proxy::ConfigState;

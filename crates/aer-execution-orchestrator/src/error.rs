@@ -1,10 +1,10 @@
-use aer_work_order::WorkOrderError;
+use aer_execution::ExecutionError;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ExecutionOrchestratorError {
     #[error(transparent)]
-    WorkOrder(#[from] WorkOrderError),
+    Execution(#[from] ExecutionError),
     #[error("runtime failed: {0}")]
     Runtime(Box<dyn std::error::Error + Send + Sync>),
 }

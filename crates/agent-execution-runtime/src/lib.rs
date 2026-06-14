@@ -1,22 +1,30 @@
 pub use aer_diff_tracker as diff_tracker;
 pub use aer_events as events;
 pub use aer_exec_policy as exec_policy;
+pub use aer_execution as execution;
 pub use aer_execution_orchestrator as orchestrator;
 pub use aer_process_runtime as process_runtime;
-pub use aer_work_order as work_order;
 pub use codex_protocol as permission_profile;
 
 use std::sync::Arc;
 
 use aer_events::ApprovalDecision;
+use aer_events::ExecutionId;
 use aer_events::ProcessId;
 use aer_events::RuntimeEvent;
-use aer_events::WorkOrderId;
 use aer_exec_policy::ApprovalMode;
 use aer_exec_policy::PolicyAssessment;
 use aer_exec_policy::PolicyAssessmentDecision;
 use aer_exec_policy::PolicyAssessmentRequest;
 use aer_exec_policy::assess_exec_policy;
+use aer_execution::ApprovalRecord;
+use aer_execution::CommandRequest;
+use aer_execution::Execution;
+use aer_execution::ExecutionError;
+use aer_execution::ExecutionStoreSnapshot;
+use aer_execution::InMemoryExecutionStore;
+use aer_execution::PermissionProfileSnapshot;
+use aer_execution::ProcessAuditRecord;
 use aer_execution_orchestrator::ExecutionOrchestrator;
 use aer_execution_orchestrator::ExecutionOrchestratorError;
 use aer_execution_orchestrator::ExecutionRequest;
@@ -33,14 +41,6 @@ use aer_process_runtime::ManagedProcessOutput;
 use aer_process_runtime::ManagedProcessSnapshot;
 use aer_process_runtime::ManagedProcessStatus;
 use aer_process_runtime::TerminalSize;
-use aer_work_order::ApprovalRecord;
-use aer_work_order::CommandRequest;
-use aer_work_order::InMemoryWorkOrderStore;
-use aer_work_order::PermissionProfileSnapshot;
-use aer_work_order::ProcessAuditRecord;
-use aer_work_order::WorkOrder;
-use aer_work_order::WorkOrderError;
-use aer_work_order::WorkOrderStoreSnapshot;
 use codex_execpolicy::Policy;
 use codex_network_proxy::NetworkProxy;
 use codex_protocol::models::SandboxPermissions;
@@ -68,14 +68,14 @@ impl Default for RuntimeConfig {
 
 #[derive(Debug, Clone)]
 pub struct AgentExecutionRuntime {
-    store: InMemoryWorkOrderStore,
+    store: InMemoryExecutionStore,
     orchestrator: ExecutionOrchestrator<LocalProcessRuntime>,
     process_manager: LocalProcessManager,
 }
 
 impl AgentExecutionRuntime {
     pub fn new(config: RuntimeConfig) -> Result<Self, RuntimeError> {
-        let store = InMemoryWorkOrderStore::default();
+        let store = InMemoryExecutionStore::default();
         let runtime = LocalProcessRuntime::new_with_network_proxy(
             config.process.clone(),
             config.network_proxy.clone(),
@@ -97,7 +97,7 @@ impl AgentExecutionRuntime {
         Self::new(RuntimeConfig::default())
     }
 
-    pub fn store(&self) -> &InMemoryWorkOrderStore {
+    pub fn store(&self) -> &InMemoryExecutionStore {
         &self.store
     }
 
@@ -110,7 +110,7 @@ impl AgentExecutionRuntime {
 
     pub fn run_approved_command(
         &self,
-        id: &WorkOrderId,
+        id: &ExecutionId,
     ) -> Result<ExecutionSubmission, RuntimeError> {
         Ok(self.orchestrator.run_approved(id)?)
     }
@@ -119,13 +119,13 @@ impl AgentExecutionRuntime {
         &self,
         request: ManagedSpawnRequest,
     ) -> Result<ManagedSpawnSubmission, RuntimeError> {
-        let work_order = self.store.create_with_sandbox_permissions(
+        let execution = self.store.create_with_sandbox_permissions(
             request.command,
             request.permission_snapshot.clone(),
             request.sandbox_permissions,
         )?;
         let assessment = assess_exec_policy(PolicyAssessmentRequest {
-            command: &work_order.request.argv,
+            command: &execution.request.argv,
             policy: self.orchestrator.policy(),
             approval_mode: request.approval_mode,
             permission_profile: &request.permission_snapshot.effective,
@@ -138,9 +138,9 @@ impl AgentExecutionRuntime {
                     .reason
                     .clone()
                     .unwrap_or_else(|| "blocked by execution policy".to_string());
-                let work_order = self.store.deny(&work_order.id, reason)?;
+                let execution = self.store.deny(&execution.id, reason)?;
                 Ok(ManagedSpawnSubmission {
-                    work_order,
+                    execution,
                     assessment,
                     process: None,
                 })
@@ -150,32 +150,32 @@ impl AgentExecutionRuntime {
                     .reason
                     .clone()
                     .unwrap_or_else(|| "approval required by execution policy".to_string());
-                let work_order = self.store.request_approval(&work_order.id, reason)?;
+                let execution = self.store.request_approval(&execution.id, reason)?;
                 Ok(ManagedSpawnSubmission {
-                    work_order,
+                    execution,
                     assessment,
                     process: None,
                 })
             }
             PolicyAssessmentDecision::Allow => {
-                self.store.start(&work_order.id)?;
-                let process = match self.process_manager.spawn_managed_work_order(
-                    &work_order,
+                self.store.start(&execution.id)?;
+                let process = match self.process_manager.spawn_managed_execution(
+                    &execution,
                     &assessment,
                     request.sandbox_permissions,
                     request.options,
                 ) {
                     Ok(process) => process,
                     Err(error) => {
-                        let _ = self.store.fail(&work_order.id, Some(error.to_string()));
+                        let _ = self.store.fail(&execution.id, Some(error.to_string()));
                         return Err(error.into());
                     }
                 };
                 self.store
-                    .record_process_state(&work_order.id, process.id.clone(), "running")?;
-                let work_order = self.store.get(&work_order.id)?;
+                    .record_process_state(&execution.id, process.id.clone(), "running")?;
+                let execution = self.store.get(&execution.id)?;
                 Ok(ManagedSpawnSubmission {
-                    work_order,
+                    execution,
                     assessment,
                     process: Some(process),
                 })
@@ -185,70 +185,70 @@ impl AgentExecutionRuntime {
 
     pub fn run_approved_process(
         &self,
-        id: &WorkOrderId,
+        id: &ExecutionId,
         options: ManagedProcessOptions,
     ) -> Result<ManagedSpawnSubmission, RuntimeError> {
-        let work_order = self.store.get(id)?;
+        let execution = self.store.get(id)?;
         let assessment = PolicyAssessment {
             decision: PolicyAssessmentDecision::Allow,
             reason: None,
-            evaluated_commands: vec![work_order.request.argv.clone()],
+            evaluated_commands: vec![execution.request.argv.clone()],
             used_complex_parsing: false,
             bypass_sandbox: false,
         };
-        self.store.start(&work_order.id)?;
-        let process = match self.process_manager.spawn_managed_work_order(
-            &work_order,
+        self.store.start(&execution.id)?;
+        let process = match self.process_manager.spawn_managed_execution(
+            &execution,
             &assessment,
-            work_order.sandbox_permissions,
+            execution.sandbox_permissions,
             options,
         ) {
             Ok(process) => process,
             Err(error) => {
-                let _ = self.store.fail(&work_order.id, Some(error.to_string()));
+                let _ = self.store.fail(&execution.id, Some(error.to_string()));
                 return Err(error.into());
             }
         };
         self.store
-            .record_process_state(&work_order.id, process.id.clone(), "running")?;
-        let work_order = self.store.get(&work_order.id)?;
+            .record_process_state(&execution.id, process.id.clone(), "running")?;
+        let execution = self.store.get(&execution.id)?;
         Ok(ManagedSpawnSubmission {
-            work_order,
+            execution,
             assessment,
             process: Some(process),
         })
     }
 
-    pub fn list_work_orders(&self) -> Result<Vec<WorkOrder>, RuntimeError> {
+    pub fn list_executions(&self) -> Result<Vec<Execution>, RuntimeError> {
         Ok(self.store.list()?)
     }
 
-    pub fn get_work_order(&self, id: &WorkOrderId) -> Result<WorkOrder, RuntimeError> {
+    pub fn get_execution(&self, id: &ExecutionId) -> Result<Execution, RuntimeError> {
         Ok(self.store.get(id)?)
     }
 
-    pub fn work_order_events(&self, id: &WorkOrderId) -> Result<Vec<RuntimeEvent>, RuntimeError> {
+    pub fn execution_events(&self, id: &ExecutionId) -> Result<Vec<RuntimeEvent>, RuntimeError> {
         Ok(self.store.events(id)?)
     }
 
-    pub fn work_order_store_snapshot(&self) -> Result<WorkOrderStoreSnapshot, RuntimeError> {
+    pub fn execution_store_snapshot(&self) -> Result<ExecutionStoreSnapshot, RuntimeError> {
         Ok(self.store.snapshot()?)
     }
 
-    pub fn replace_work_order_store_snapshot(
+    pub fn replace_execution_store_snapshot(
         &self,
-        snapshot: WorkOrderStoreSnapshot,
+        snapshot: ExecutionStoreSnapshot,
     ) -> Result<(), RuntimeError> {
         Ok(self.store.replace_with_snapshot(snapshot)?)
     }
 
-    pub fn approval_records(&self, id: &WorkOrderId) -> Result<Vec<ApprovalRecord>, RuntimeError> {
+    pub fn approval_records(&self, id: &ExecutionId) -> Result<Vec<ApprovalRecord>, RuntimeError> {
         Ok(self.store.approval_records(id)?)
     }
 
-    pub fn work_order_process_records(
+    pub fn execution_process_records(
         &self,
-        id: &WorkOrderId,
+        id: &ExecutionId,
     ) -> Result<Vec<ProcessAuditRecord>, RuntimeError> {
         Ok(self.store.process_records(id)?)
     }
@@ -259,10 +259,10 @@ impl AgentExecutionRuntime {
 
     pub fn resolve_approval(
         &self,
-        id: &WorkOrderId,
+        id: &ExecutionId,
         decision: ApprovalDecision,
         reason: Option<String>,
-    ) -> Result<WorkOrder, RuntimeError> {
+    ) -> Result<Execution, RuntimeError> {
         Ok(self.store.resolve_approval(id, decision, reason)?)
     }
 
@@ -316,7 +316,7 @@ impl AgentExecutionRuntime {
     ) -> Result<ManagedProcessSnapshot, RuntimeError> {
         let snapshot = self.process_manager.terminate(id)?;
         let _ = self.store.cancel(
-            &snapshot.work_order_id,
+            &snapshot.execution_id,
             Some("process terminated".to_string()),
         );
         Ok(snapshot)
@@ -324,17 +324,17 @@ impl AgentExecutionRuntime {
 }
 
 fn process_event_sink(
-    store: InMemoryWorkOrderStore,
+    store: InMemoryExecutionStore,
 ) -> Arc<dyn Fn(ManagedProcessEvent) + Send + Sync + 'static> {
     Arc::new(move |event| match event.payload {
         ManagedProcessEventPayload::OutputDelta { stream, text } => {
-            let _ = store.record_output_delta(&event.work_order_id, event.process_id, stream, text);
+            let _ = store.record_output_delta(&event.execution_id, event.process_id, stream, text);
         }
         ManagedProcessEventPayload::ProcessState { state } => {
-            let _ = store.record_process_state(&event.work_order_id, event.process_id, state);
+            let _ = store.record_process_state(&event.execution_id, event.process_id, state);
         }
         ManagedProcessEventPayload::Exited { exit_code } => {
-            let _ = store.finish_running_process(&event.work_order_id, event.process_id, exit_code);
+            let _ = store.finish_running_process(&event.execution_id, event.process_id, exit_code);
         }
     })
 }
@@ -377,7 +377,7 @@ impl ManagedSpawnRequest {
 
 #[derive(Debug, Clone)]
 pub struct ManagedSpawnSubmission {
-    pub work_order: WorkOrder,
+    pub execution: Execution,
     pub assessment: PolicyAssessment,
     pub process: Option<ManagedProcessSnapshot>,
 }
@@ -385,7 +385,7 @@ pub struct ManagedSpawnSubmission {
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TerminalInfo {
     pub process_id: ProcessId,
-    pub work_order_id: WorkOrderId,
+    pub execution_id: ExecutionId,
     pub argv: Vec<String>,
     pub cwd: AbsolutePathBuf,
     pub mode: ManagedProcessMode,
@@ -396,7 +396,7 @@ impl From<ManagedProcessSnapshot> for TerminalInfo {
     fn from(snapshot: ManagedProcessSnapshot) -> Self {
         Self {
             process_id: snapshot.id,
-            work_order_id: snapshot.work_order_id,
+            execution_id: snapshot.execution_id,
             argv: snapshot.argv,
             cwd: snapshot.cwd,
             mode: snapshot.mode,
@@ -408,21 +408,30 @@ impl From<ManagedProcessSnapshot> for TerminalInfo {
 #[derive(Debug, Error)]
 pub enum RuntimeError {
     #[error(transparent)]
-    Execution(#[from] ExecutionOrchestratorError),
+    Orchestrator(#[from] ExecutionOrchestratorError),
     #[error(transparent)]
     Process(#[from] LocalProcessRuntimeError),
     #[error(transparent)]
-    WorkOrder(#[from] WorkOrderError),
+    Store(#[from] ExecutionError),
 }
 
 pub mod prelude {
     pub use aer_events::ApprovalDecision;
+    pub use aer_events::ExecutionId;
     pub use aer_events::ProcessId;
     pub use aer_events::RuntimeEvent;
-    pub use aer_events::WorkOrderId;
     pub use aer_exec_policy::ApprovalMode;
     pub use aer_exec_policy::PolicyAssessment;
     pub use aer_exec_policy::PolicyAssessmentDecision;
+    pub use aer_execution::ApprovalRecord;
+    pub use aer_execution::CommandRequest;
+    pub use aer_execution::Execution;
+    pub use aer_execution::ExecutionAuditTrail;
+    pub use aer_execution::ExecutionStatus;
+    pub use aer_execution::ExecutionStoreSnapshot;
+    pub use aer_execution::InMemoryExecutionStore;
+    pub use aer_execution::PermissionProfileSnapshot;
+    pub use aer_execution::ProcessAuditRecord;
     pub use aer_execution_orchestrator::ExecutionOrchestrator;
     pub use aer_execution_orchestrator::ExecutionRequest;
     pub use aer_execution_orchestrator::ExecutionSubmission;
@@ -440,15 +449,6 @@ pub mod prelude {
     pub use aer_process_runtime::ManagedProcessStatus;
     pub use aer_process_runtime::ProcessSignal;
     pub use aer_process_runtime::TerminalSize;
-    pub use aer_work_order::ApprovalRecord;
-    pub use aer_work_order::CommandRequest;
-    pub use aer_work_order::InMemoryWorkOrderStore;
-    pub use aer_work_order::PermissionProfileSnapshot;
-    pub use aer_work_order::ProcessAuditRecord;
-    pub use aer_work_order::WorkOrder;
-    pub use aer_work_order::WorkOrderAuditTrail;
-    pub use aer_work_order::WorkOrderStatus;
-    pub use aer_work_order::WorkOrderStoreSnapshot;
     pub use codex_protocol::models::SandboxPermissions;
 
     pub use crate::AgentExecutionRuntime;
@@ -463,9 +463,9 @@ pub mod prelude {
 mod tests {
     use super::*;
     use aer_events::RuntimeEventPayload;
+    use aer_execution::ExecutionMode;
+    use aer_execution::ExecutionStatus;
     use aer_process_runtime::ManagedProcessMode;
-    use aer_work_order::ExecutionMode;
-    use aer_work_order::WorkOrderStatus;
     use codex_execpolicy::PolicyParser;
     use codex_utils_absolute_path::AbsolutePathBuf;
     use std::time::Duration;
@@ -493,7 +493,7 @@ mod tests {
             sandbox_permissions: SandboxPermissions::UseDefault,
         })?;
 
-        assert_eq!(submission.work_order.status, WorkOrderStatus::Completed);
+        assert_eq!(submission.execution.status, ExecutionStatus::Completed);
         assert_eq!(
             submission.runtime.as_ref().map(|runtime| runtime.exit_code),
             Some(0)
@@ -558,12 +558,12 @@ mod tests {
             )
             .with_approval_mode(ApprovalMode::Never),
         )?;
-        let work_order_id = submission.work_order.id;
+        let execution_id = submission.execution.id;
 
         let mut events = Vec::new();
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(50));
-            events = runtime.work_order_events(&work_order_id)?;
+            events = runtime.execution_events(&execution_id)?;
             if events.iter().any(|event| {
                 matches!(
                     &event.payload,
@@ -603,12 +603,12 @@ mod tests {
             )
             .with_approval_mode(ApprovalMode::Never),
         )?;
-        let work_order_id = submission.work_order.id;
+        let execution_id = submission.execution.id;
 
         let mut records = Vec::new();
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(50));
-            records = runtime.work_order_process_records(&work_order_id)?;
+            records = runtime.execution_process_records(&execution_id)?;
             if records
                 .iter()
                 .any(|record| record.stdout.contains("audit-record"))
@@ -637,14 +637,14 @@ mod tests {
             .with_approval_mode(ApprovalMode::Never),
         )?;
         let process = submission.process.expect("process starts");
-        let work_order_id = submission.work_order.id;
+        let execution_id = submission.execution.id;
 
         runtime.interrupt_process(&process.id)?;
 
         let mut events = Vec::new();
         for _ in 0..50 {
             std::thread::sleep(Duration::from_millis(50));
-            events = runtime.work_order_events(&work_order_id)?;
+            events = runtime.execution_events(&execution_id)?;
             if events
                 .iter()
                 .any(|event| matches!(event.payload, RuntimeEventPayload::End { .. }))
@@ -683,7 +683,7 @@ mod tests {
         let terminals = runtime.list_terminals()?;
         assert_eq!(terminals.len(), 1);
         assert_eq!(terminals[0].process_id, process.id);
-        assert_eq!(terminals[0].work_order_id, submission.work_order.id);
+        assert_eq!(terminals[0].execution_id, submission.execution.id);
         assert_eq!(terminals[0].argv, ["/bin/cat"]);
 
         runtime.terminate_process(&process.id)?;
@@ -692,7 +692,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_marks_work_order_failed_when_process_spawn_fails() -> Result<(), RuntimeError> {
+    fn runtime_marks_execution_failed_when_process_spawn_fails() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
 
         let error = runtime
@@ -709,10 +709,10 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(error, RuntimeError::Process(_)));
-        let work_orders = runtime.list_work_orders()?;
-        assert_eq!(work_orders.len(), 1);
-        assert_eq!(work_orders[0].status, WorkOrderStatus::Failed);
-        let events = runtime.work_order_events(&work_orders[0].id)?;
+        let executions = runtime.list_executions()?;
+        assert_eq!(executions.len(), 1);
+        assert_eq!(executions[0].status, ExecutionStatus::Failed);
+        let events = runtime.execution_events(&executions[0].id)?;
         assert!(
             events
                 .iter()
@@ -741,20 +741,20 @@ mod tests {
         })?;
 
         assert_eq!(
-            submission.work_order.status,
-            WorkOrderStatus::AwaitingApproval
+            submission.execution.status,
+            ExecutionStatus::AwaitingApproval
         );
         let approved = runtime.resolve_approval(
-            &submission.work_order.id,
+            &submission.execution.id,
             ApprovalDecision::Approved,
             Some("allowed for test".to_string()),
         )?;
 
-        assert_eq!(approved.status, WorkOrderStatus::Approved);
-        let records = runtime.approval_records(&submission.work_order.id)?;
+        assert_eq!(approved.status, ExecutionStatus::Approved);
+        let records = runtime.approval_records(&submission.execution.id)?;
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].decision, ApprovalDecision::Approved);
-        let events = runtime.work_order_events(&submission.work_order.id)?;
+        let events = runtime.execution_events(&submission.execution.id)?;
         assert!(events.iter().any(|event| {
             matches!(
                 event.payload,
@@ -789,14 +789,14 @@ mod tests {
             sandbox_permissions: SandboxPermissions::UseDefault,
         })?;
         runtime.resolve_approval(
-            &submission.work_order.id,
+            &submission.execution.id,
             ApprovalDecision::Approved,
             Some("approved for run".to_string()),
         )?;
 
-        let completed = runtime.run_approved_command(&submission.work_order.id)?;
+        let completed = runtime.run_approved_command(&submission.execution.id)?;
 
-        assert_eq!(completed.work_order.status, WorkOrderStatus::Completed);
+        assert_eq!(completed.execution.status, ExecutionStatus::Completed);
         assert_eq!(
             completed
                 .runtime
@@ -808,7 +808,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_exports_and_replaces_work_order_store_snapshot() -> Result<(), RuntimeError> {
+    fn runtime_exports_and_replaces_execution_store_snapshot() -> Result<(), RuntimeError> {
         let runtime = AgentExecutionRuntime::default_local()?;
         let submission = runtime.exec_command(ExecutionRequest {
             command: command(
@@ -819,14 +819,14 @@ mod tests {
             approval_mode: ApprovalMode::Never,
             sandbox_permissions: SandboxPermissions::UseDefault,
         })?;
-        let snapshot = runtime.work_order_store_snapshot()?;
+        let snapshot = runtime.execution_store_snapshot()?;
 
         let restored = AgentExecutionRuntime::default_local()?;
-        restored.replace_work_order_store_snapshot(snapshot)?;
+        restored.replace_execution_store_snapshot(snapshot)?;
 
-        let work_order = restored.get_work_order(&submission.work_order.id)?;
-        let events = restored.work_order_events(&submission.work_order.id)?;
-        assert_eq!(work_order.status, WorkOrderStatus::Completed);
+        let execution = restored.get_execution(&submission.execution.id)?;
+        let events = restored.execution_events(&submission.execution.id)?;
+        assert_eq!(execution.status, ExecutionStatus::Completed);
         assert!(
             events
                 .iter()
@@ -859,13 +859,13 @@ mod tests {
         )?;
         assert!(submission.process.is_none());
         runtime.resolve_approval(
-            &submission.work_order.id,
+            &submission.execution.id,
             ApprovalDecision::Approved,
             Some("approved for process run".to_string()),
         )?;
 
         let started = runtime
-            .run_approved_process(&submission.work_order.id, ManagedProcessOptions::default())?;
+            .run_approved_process(&submission.execution.id, ManagedProcessOptions::default())?;
         let process = started.process.expect("approved process starts");
 
         let mut output = String::new();

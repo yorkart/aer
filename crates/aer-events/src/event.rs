@@ -2,15 +2,15 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use crate::ids::EventId;
+use crate::ids::ExecutionId;
 use crate::ids::ProcessId;
-use crate::ids::WorkOrderId;
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RuntimeEvent {
     pub id: EventId,
     pub sequence: u64,
     pub timestamp_ms: u128,
-    pub work_order_id: Option<WorkOrderId>,
+    pub execution_id: Option<ExecutionId>,
     pub payload: RuntimeEventPayload,
 }
 

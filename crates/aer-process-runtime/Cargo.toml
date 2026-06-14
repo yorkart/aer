@@ -3,7 +3,7 @@ name = "aer-process-runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Local process runtime adapter for AER work orders."
+description = "Local process runtime adapter for AER executions."
 
 [lib]
 name = "aer_process_runtime"
@@ -17,7 +17,7 @@ workspace = true
 aer-events = { workspace = true }
 aer-exec-policy = { workspace = true }
 aer-execution-orchestrator = { workspace = true }
-aer-work-order = { workspace = true }
+aer-execution = { workspace = true }
 codex-execpolicy = { workspace = true }
 codex-network-proxy = { workspace = true }
 codex-protocol = { workspace = true }

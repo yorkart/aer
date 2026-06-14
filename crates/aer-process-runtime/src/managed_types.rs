@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use aer_events::OutputStream;
 use aer_events::ProcessId;
-use aer_work_order::WorkOrderId;
+use aer_execution::ExecutionId;
 use codex_utils_absolute_path::AbsolutePathBuf;
 pub use codex_utils_pty::ProcessSignal;
 pub use codex_utils_pty::TerminalSize;
@@ -12,7 +12,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ManagedProcessEvent {
     pub process_id: ProcessId,
-    pub work_order_id: WorkOrderId,
+    pub execution_id: ExecutionId,
     pub payload: ManagedProcessEventPayload,
 }
 
@@ -59,7 +59,7 @@ pub enum ManagedProcessStatus {
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ManagedProcessSnapshot {
     pub id: ProcessId,
-    pub work_order_id: WorkOrderId,
+    pub execution_id: ExecutionId,
     pub argv: Vec<String>,
     pub cwd: AbsolutePathBuf,
     pub mode: ManagedProcessMode,

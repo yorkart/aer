@@ -1,5 +1,5 @@
 use aer_exec_policy::PolicyAssessment;
-use aer_work_order::WorkOrder;
+use aer_execution::Execution;
 use codex_protocol::models::SandboxPermissions;
 
 use crate::types::RuntimeExecution;
@@ -9,7 +9,7 @@ pub trait ExecutionRuntime {
 
     fn execute(
         &self,
-        work_order: &WorkOrder,
+        execution: &Execution,
         assessment: &PolicyAssessment,
         sandbox_permissions: SandboxPermissions,
     ) -> Result<RuntimeExecution, Self::Error>;
@@ -23,7 +23,7 @@ impl ExecutionRuntime for NoopRuntime {
 
     fn execute(
         &self,
-        _work_order: &WorkOrder,
+        _execution: &Execution,
         _assessment: &PolicyAssessment,
         _sandbox_permissions: SandboxPermissions,
     ) -> Result<RuntimeExecution, Self::Error> {

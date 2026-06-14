@@ -1,8 +1,8 @@
 use aer_exec_policy::ApprovalMode;
 use aer_exec_policy::PolicyAssessment;
-use aer_work_order::CommandRequest;
-use aer_work_order::PermissionProfileSnapshot;
-use aer_work_order::WorkOrder;
+use aer_execution::CommandRequest;
+use aer_execution::Execution;
+use aer_execution::PermissionProfileSnapshot;
 use codex_protocol::models::SandboxPermissions;
 use serde::Deserialize;
 use serde::Serialize;
@@ -28,7 +28,7 @@ impl ExecutionRequest {
 
 #[derive(Debug, Clone)]
 pub struct ExecutionSubmission {
-    pub work_order: WorkOrder,
+    pub execution: Execution,
     pub assessment: PolicyAssessment,
     pub runtime: Option<RuntimeExecution>,
 }

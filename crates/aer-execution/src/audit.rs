@@ -4,17 +4,17 @@ use aer_events::OutputStream;
 use aer_events::RuntimeEvent;
 use aer_events::RuntimeEventPayload;
 
-use crate::error::WorkOrderError;
+use crate::error::ExecutionError;
+use crate::models::ExecutionId;
+use crate::models::ExecutionStatus;
 use crate::models::ProcessAuditRecord;
-use crate::models::WorkOrderId;
-use crate::models::WorkOrderStatus;
 
 pub(crate) fn parse_prefixed_u64(value: &str, prefix: &str) -> Option<u64> {
     value.strip_prefix(prefix)?.parse().ok()
 }
 
 pub(crate) fn process_records_from_events(
-    id: &WorkOrderId,
+    id: &ExecutionId,
     events: &[RuntimeEvent],
 ) -> Vec<ProcessAuditRecord> {
     let mut records = BTreeMap::<String, ProcessAuditRecord>::new();
@@ -25,7 +25,7 @@ pub(crate) fn process_records_from_events(
                     records
                         .entry(process_id.0.clone())
                         .or_insert_with(|| ProcessAuditRecord {
-                            work_order_id: id.clone(),
+                            execution_id: id.clone(),
                             process_id: process_id.clone(),
                             last_state: None,
                             exit_code: None,
@@ -48,7 +48,7 @@ pub(crate) fn process_records_from_events(
                     records
                         .entry(process_id.0.clone())
                         .or_insert_with(|| ProcessAuditRecord {
-                            work_order_id: id.clone(),
+                            execution_id: id.clone(),
                             process_id: process_id.clone(),
                             last_state: None,
                             exit_code: None,
@@ -69,39 +69,39 @@ pub(crate) fn process_records_from_events(
 }
 
 pub(crate) fn validate_transition(
-    from: WorkOrderStatus,
-    to: WorkOrderStatus,
-) -> Result<(), WorkOrderError> {
+    from: ExecutionStatus,
+    to: ExecutionStatus,
+) -> Result<(), ExecutionError> {
     if from.is_terminal() {
-        return Err(WorkOrderError::Terminal(from));
+        return Err(ExecutionError::Terminal(from));
     }
 
     let allowed = matches!(
         (from, to),
-        (WorkOrderStatus::Created, WorkOrderStatus::AwaitingApproval)
-            | (WorkOrderStatus::Created, WorkOrderStatus::Running)
-            | (WorkOrderStatus::Created, WorkOrderStatus::Denied)
-            | (WorkOrderStatus::Created, WorkOrderStatus::Cancelled)
-            | (WorkOrderStatus::Created, WorkOrderStatus::Failed)
-            | (WorkOrderStatus::AwaitingApproval, WorkOrderStatus::Approved)
-            | (WorkOrderStatus::AwaitingApproval, WorkOrderStatus::Denied)
+        (ExecutionStatus::Created, ExecutionStatus::AwaitingApproval)
+            | (ExecutionStatus::Created, ExecutionStatus::Running)
+            | (ExecutionStatus::Created, ExecutionStatus::Denied)
+            | (ExecutionStatus::Created, ExecutionStatus::Cancelled)
+            | (ExecutionStatus::Created, ExecutionStatus::Failed)
+            | (ExecutionStatus::AwaitingApproval, ExecutionStatus::Approved)
+            | (ExecutionStatus::AwaitingApproval, ExecutionStatus::Denied)
             | (
-                WorkOrderStatus::AwaitingApproval,
-                WorkOrderStatus::Cancelled
+                ExecutionStatus::AwaitingApproval,
+                ExecutionStatus::Cancelled
             )
-            | (WorkOrderStatus::Approved, WorkOrderStatus::Running)
-            | (WorkOrderStatus::Approved, WorkOrderStatus::Denied)
-            | (WorkOrderStatus::Approved, WorkOrderStatus::Cancelled)
-            | (WorkOrderStatus::Approved, WorkOrderStatus::Failed)
-            | (WorkOrderStatus::Running, WorkOrderStatus::Completed)
-            | (WorkOrderStatus::Running, WorkOrderStatus::Denied)
-            | (WorkOrderStatus::Running, WorkOrderStatus::Cancelled)
-            | (WorkOrderStatus::Running, WorkOrderStatus::Failed)
+            | (ExecutionStatus::Approved, ExecutionStatus::Running)
+            | (ExecutionStatus::Approved, ExecutionStatus::Denied)
+            | (ExecutionStatus::Approved, ExecutionStatus::Cancelled)
+            | (ExecutionStatus::Approved, ExecutionStatus::Failed)
+            | (ExecutionStatus::Running, ExecutionStatus::Completed)
+            | (ExecutionStatus::Running, ExecutionStatus::Denied)
+            | (ExecutionStatus::Running, ExecutionStatus::Cancelled)
+            | (ExecutionStatus::Running, ExecutionStatus::Failed)
     );
 
     if allowed {
         Ok(())
     } else {
-        Err(WorkOrderError::InvalidTransition { from, to })
+        Err(ExecutionError::InvalidTransition { from, to })
     }
 }

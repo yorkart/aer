@@ -1,12 +1,12 @@
 [package]
-name = "aer-work-order"
+name = "aer-execution"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Work-order state machine and audit log for AER."
+description = "Execution state machine and audit log for AER."
 
 [lib]
-name = "aer_work_order"
+name = "aer_execution"
 path = "src/lib.rs"
 doctest = false
 

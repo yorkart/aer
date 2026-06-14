@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use aer_exec_policy::PolicyAssessment;
-use aer_work_order::CommandRequest;
-use aer_work_order::PermissionProfileSnapshot;
+use aer_execution::CommandRequest;
+use aer_execution::PermissionProfileSnapshot;
 use codex_network_proxy::NetworkProxy;
 use codex_protocol::models::SandboxPermissions;
 use codex_sandboxing::SandboxCommand;

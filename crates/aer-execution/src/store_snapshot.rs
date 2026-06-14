@@ -1,34 +1,34 @@
 use std::collections::BTreeMap;
 
 use crate::ApprovalRecord;
-use crate::InMemoryWorkOrderStore;
-use crate::WorkOrderAuditTrail;
-use crate::WorkOrderError;
-use crate::WorkOrderStoreSnapshot;
+use crate::ExecutionAuditTrail;
+use crate::ExecutionError;
+use crate::ExecutionStoreSnapshot;
+use crate::InMemoryExecutionStore;
 use crate::audit::parse_prefixed_u64;
 use crate::state::StoreState;
 
-impl InMemoryWorkOrderStore {
-    pub fn from_snapshot(snapshot: WorkOrderStoreSnapshot) -> Result<Self, WorkOrderError> {
+impl InMemoryExecutionStore {
+    pub fn from_snapshot(snapshot: ExecutionStoreSnapshot) -> Result<Self, ExecutionError> {
         let store = Self::default();
         store.replace_with_snapshot(snapshot)?;
         Ok(store)
     }
 
-    pub fn snapshot(&self) -> Result<WorkOrderStoreSnapshot, WorkOrderError> {
+    pub fn snapshot(&self) -> Result<ExecutionStoreSnapshot, ExecutionError> {
         let state = self
             .state
             .lock()
-            .map_err(|_| WorkOrderError::StorePoisoned)?;
-        Ok(WorkOrderStoreSnapshot {
-            work_orders: state
-                .work_orders
+            .map_err(|_| ExecutionError::StorePoisoned)?;
+        Ok(ExecutionStoreSnapshot {
+            executions: state
+                .executions
                 .values()
                 .cloned()
-                .map(|work_order| {
-                    let key = work_order.id.0.clone();
-                    WorkOrderAuditTrail {
-                        work_order,
+                .map(|execution| {
+                    let key = execution.id.0.clone();
+                    ExecutionAuditTrail {
+                        execution,
                         events: state.events.get(&key).cloned().unwrap_or_default(),
                         approvals: state.approvals.get(&key).cloned().unwrap_or_default(),
                     }
@@ -39,40 +39,40 @@ impl InMemoryWorkOrderStore {
 
     pub fn replace_with_snapshot(
         &self,
-        snapshot: WorkOrderStoreSnapshot,
-    ) -> Result<(), WorkOrderError> {
-        let mut next_work_order = 0;
+        snapshot: ExecutionStoreSnapshot,
+    ) -> Result<(), ExecutionError> {
+        let mut next_execution = 0;
         let mut next_event = 0;
-        let mut work_orders = BTreeMap::new();
+        let mut executions = BTreeMap::new();
         let mut events = BTreeMap::new();
         let mut approvals = BTreeMap::new();
 
-        for trail in snapshot.work_orders {
-            let id = trail.work_order.id.clone();
+        for trail in snapshot.executions {
+            let id = trail.execution.id.clone();
             let key = id.0.clone();
             if trail
                 .events
                 .iter()
-                .any(|event| event.work_order_id.as_ref() != Some(&id))
+                .any(|event| event.execution_id.as_ref() != Some(&id))
             {
-                return Err(WorkOrderError::InvalidSnapshot(format!(
-                    "event work_order_id mismatch for {}",
+                return Err(ExecutionError::InvalidSnapshot(format!(
+                    "event execution_id mismatch for {}",
                     id.0
                 )));
             }
             if trail
                 .approvals
                 .iter()
-                .any(|approval| approval.work_order_id != id)
+                .any(|approval| approval.execution_id != id)
             {
-                return Err(WorkOrderError::InvalidSnapshot(format!(
-                    "approval work_order_id mismatch for {}",
+                return Err(ExecutionError::InvalidSnapshot(format!(
+                    "approval execution_id mismatch for {}",
                     id.0
                 )));
             }
 
             if let Some(sequence) = parse_prefixed_u64(&key, "wo-") {
-                next_work_order = next_work_order.max(sequence);
+                next_execution = next_execution.max(sequence);
             }
             next_event = next_event.max(
                 trail
@@ -83,9 +83,9 @@ impl InMemoryWorkOrderStore {
                     .unwrap_or_default(),
             );
 
-            if work_orders.insert(key.clone(), trail.work_order).is_some() {
-                return Err(WorkOrderError::InvalidSnapshot(format!(
-                    "duplicate work order id {}",
+            if executions.insert(key.clone(), trail.execution).is_some() {
+                return Err(ExecutionError::InvalidSnapshot(format!(
+                    "duplicate execution id {}",
                     id.0
                 )));
             }
@@ -96,11 +96,11 @@ impl InMemoryWorkOrderStore {
         let mut state = self
             .state
             .lock()
-            .map_err(|_| WorkOrderError::StorePoisoned)?;
+            .map_err(|_| ExecutionError::StorePoisoned)?;
         *state = StoreState {
-            next_work_order,
+            next_execution,
             next_event,
-            work_orders,
+            executions,
             events,
             approvals,
         };
@@ -109,14 +109,14 @@ impl InMemoryWorkOrderStore {
 
     pub fn approval_records(
         &self,
-        id: &crate::WorkOrderId,
-    ) -> Result<Vec<ApprovalRecord>, WorkOrderError> {
+        id: &crate::ExecutionId,
+    ) -> Result<Vec<ApprovalRecord>, ExecutionError> {
         let state = self
             .state
             .lock()
-            .map_err(|_| WorkOrderError::StorePoisoned)?;
-        if !state.work_orders.contains_key(&id.0) {
-            return Err(WorkOrderError::NotFound(id.0.clone()));
+            .map_err(|_| ExecutionError::StorePoisoned)?;
+        if !state.executions.contains_key(&id.0) {
+            return Err(ExecutionError::NotFound(id.0.clone()));
         }
         Ok(state.approvals.get(&id.0).cloned().unwrap_or_default())
     }

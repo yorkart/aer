@@ -1,9 +1,9 @@
 use aer_exec_policy::ApprovalMode;
+use aer_execution::ExecutionStatus;
+use aer_execution::InMemoryExecutionStore;
+use aer_execution::PermissionProfileSnapshot;
 use aer_execution_orchestrator::ExecutionOrchestrator;
 use aer_execution_orchestrator::ExecutionRequest;
-use aer_work_order::InMemoryWorkOrderStore;
-use aer_work_order::PermissionProfileSnapshot;
-use aer_work_order::WorkOrderStatus;
 use codex_execpolicy::Policy;
 use codex_network_proxy::PROXY_ACTIVE_ENV_KEY;
 use codex_protocol::models::SandboxPermissions;
@@ -141,7 +141,7 @@ fn prepare_launch_uses_macos_seatbelt_when_enabled() -> Result<(), Box<dyn std::
 #[test]
 fn local_runtime_executes_command_and_collects_output() -> Result<(), Box<dyn std::error::Error>> {
     let orchestrator = ExecutionOrchestrator::new(
-        InMemoryWorkOrderStore::default(),
+        InMemoryExecutionStore::default(),
         Policy::empty(),
         LocalProcessRuntime::default(),
     );
@@ -152,7 +152,7 @@ fn local_runtime_executes_command_and_collects_output() -> Result<(), Box<dyn st
     request.approval_mode = ApprovalMode::OnRequest;
     let submission = orchestrator.submit(request)?;
 
-    assert_eq!(submission.work_order.status, WorkOrderStatus::Completed);
+    assert_eq!(submission.execution.status, ExecutionStatus::Completed);
     let runtime = submission
         .runtime
         .ok_or("allowed command should execute through runtime")?;
@@ -166,7 +166,7 @@ fn local_runtime_executes_command_and_collects_output() -> Result<(), Box<dyn st
 #[test]
 fn local_runtime_reports_non_zero_exit() -> Result<(), Box<dyn std::error::Error>> {
     let orchestrator = ExecutionOrchestrator::new(
-        InMemoryWorkOrderStore::default(),
+        InMemoryExecutionStore::default(),
         Policy::empty(),
         LocalProcessRuntime::default(),
     );
@@ -175,7 +175,7 @@ fn local_runtime_reports_non_zero_exit() -> Result<(), Box<dyn std::error::Error
         PermissionProfileSnapshot::read_only(),
     ))?;
 
-    assert_eq!(submission.work_order.status, WorkOrderStatus::Failed);
+    assert_eq!(submission.execution.status, ExecutionStatus::Failed);
     let runtime = submission
         .runtime
         .ok_or("allowed command should execute through runtime")?;
@@ -191,7 +191,7 @@ fn local_runtime_caps_output() -> Result<(), Box<dyn std::error::Error>> {
         ..LocalProcessRuntimeConfig::default()
     });
     let orchestrator =
-        ExecutionOrchestrator::new(InMemoryWorkOrderStore::default(), Policy::empty(), runtime);
+        ExecutionOrchestrator::new(InMemoryExecutionStore::default(), Policy::empty(), runtime);
     let submission = orchestrator.submit(ExecutionRequest::new(
         command(&["/bin/echo", "abcdef"])?,
         PermissionProfileSnapshot::read_only(),

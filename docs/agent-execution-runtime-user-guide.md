@@ -20,7 +20,7 @@ flowchart TD
     Model["Model<br/>产生意图和工具调用"] --> Agent["Agent<br/>维护上下文、策略和调度"]
     Agent --> Protocol["aer-protocol<br/>稳定 DTO 和 adapter"]
     Protocol --> Runtime["agent-execution-runtime<br/>组合执行、审批、审计"]
-    Runtime --> WorkOrder["aer-work-order<br/>Work Order 状态和事件"]
+    Runtime --> Execution["aer-execution<br/>Execution 状态和事件"]
     Runtime --> Policy["aer-exec-policy<br/>执行策略评估"]
     Runtime --> Process["aer-process-runtime<br/>本地命令和受管进程"]
     Runtime --> Diff["aer-diff-tracker<br/>Session / Turn diff 聚合"]
@@ -40,7 +40,7 @@ sequenceDiagram
     M->>A: tool call: exec_command / spawn_process / apply_patch
     A->>A: 绑定 session_id 和 turn_id
     A->>R: 发送协议请求
-    R->>R: 创建 Work Order
+    R->>R: 创建 Execution
     R->>R: 评估 Permission Profile 和 policy
     alt 需要审批
         R-->>A: AwaitingApproval
@@ -60,7 +60,7 @@ sequenceDiagram
 
 ### Session
 
-`Session` 表示一次 agent 会话。一个 session 可以包含多个 turn，也可以聚合整个会话中的文件 diff、work order 和进程审计信息。
+`Session` 表示一次 agent 会话。一个 session 可以包含多个 turn，也可以聚合整个会话中的文件 diff、execution 和进程审计信息。
 
 ### Turn
 
@@ -69,9 +69,9 @@ sequenceDiagram
 - 这个 turn 改了什么。
 - 整个 session 到目前为止净变更是什么。
 
-### Work Order
+### Execution
 
-`WorkOrder` 是 AER 对一次执行请求的审计实体。命令执行、受管进程启动、审批状态流转都会围绕 work order 记录。
+`Execution` 是 AER 对一次执行请求的审计实体。命令执行、受管进程启动、审批状态流转都会围绕 execution 记录。
 
 常见状态包括：
 
@@ -107,12 +107,12 @@ sequenceDiagram
 
 AER 负责：
 
-- 创建和维护 work order。
+- 创建和维护 execution。
 - 评估执行策略和审批需求。
 - 执行命令或启动受管进程。
 - 记录运行事件、输出和进程审计。
 - 提供 session / turn diff 记录能力。
-- 提供 runtime snapshot 和可恢复的 work order store snapshot。
+- 提供 runtime snapshot 和可恢复的 execution store snapshot。
 
 Agent 负责：
 
@@ -150,9 +150,9 @@ let adapter = RuntimeProtocolAdapter::new(&runtime);
 ```rust
 use aer_protocol::ApprovalMode;
 use aer_protocol::ExecCommandRequest;
-use aer_work_order::CommandRequest;
-use aer_work_order::ExecutionMode;
-use aer_work_order::PermissionProfileSnapshot;
+use aer_execution::CommandRequest;
+use aer_execution::ExecutionMode;
+use aer_execution::PermissionProfileSnapshot;
 use codex_protocol::models::SandboxPermissions;
 
 let command = CommandRequest::new(
@@ -174,7 +174,7 @@ let response = adapter.exec_command(request)?;
 
 返回值是 `ExecCommandResponse`：
 
-- `work_order`: 本次执行的审计实体。
+- `execution`: 本次执行的审计实体。
 - `assessment`: 策略评估结果。
 - `runtime`: 实际执行结果。若请求进入审批等待，则为 `None`。
 
@@ -235,7 +235,7 @@ let output = adapter.read_process_output(ProcessIdRequest {
 审批流程通常是：
 
 1. Agent 调用 `exec_command` 或 `spawn_process`。
-2. AER 返回 `work_order.status == AwaitingApproval`。
+2. AER 返回 `execution.status == AwaitingApproval`。
 3. Agent 展示审批信息给用户。
 4. Agent 调用 `resolve_approval`。
 5. 如果批准，Agent 调用 `run_approved_command` 或 `run_approved_process`。
@@ -243,16 +243,16 @@ let output = adapter.read_process_output(ProcessIdRequest {
 ```rust
 use aer_protocol::ApprovalDecision;
 use aer_protocol::ResolveApprovalRequest;
-use aer_protocol::WorkOrderIdRequest;
+use aer_protocol::ExecutionIdRequest;
 
 adapter.resolve_approval(ResolveApprovalRequest {
-    work_order_id: pending.work_order.id.clone(),
+    execution_id: pending.execution.id.clone(),
     decision: ApprovalDecision::Approved,
     reason: Some("approved by user".to_string()),
 })?;
 
-let completed = adapter.run_approved_command(WorkOrderIdRequest {
-    work_order_id: pending.work_order.id,
+let completed = adapter.run_approved_command(ExecutionIdRequest {
+    execution_id: pending.execution.id,
 })?;
 ```
 
@@ -309,21 +309,21 @@ AER 提供多种查询接口，方便 agent 或上层系统做 UI 展示、日�
 
 常用接口：
 
-- `list_work_orders`
-- `get_work_order`
-- `work_order_events`
+- `list_executions`
+- `get_execution`
+- `execution_events`
 - `approval_records`
-- `work_order_process_records`
+- `execution_process_records`
 - `list_process_records`
 - `list_processes`
 - `list_terminals`
 - `snapshot`
-- `work_order_store_snapshot`
-- `replace_work_order_store_snapshot`
+- `execution_store_snapshot`
+- `replace_execution_store_snapshot`
 
 `RuntimeSnapshotResponse` 包含：
 
-- `work_orders`
+- `executions`
 - `processes`
 - `terminals`
 
@@ -331,10 +331,10 @@ AER 提供多种查询接口，方便 agent 或上层系统做 UI 展示、日�
 
 常见错误类型会通过 `RuntimeError` 返回。接入时建议至少区分以下情况：
 
-- 策略拒绝：work order 通常进入 `Denied`。
+- 策略拒绝：execution 通常进入 `Denied`。
 - 审批拒绝：`resolve_approval` 后进入 `Denied`。
-- 命令执行失败：`exec_command` 返回非零退出码时，work order 进入 `Failed`。
-- 进程启动失败：`spawn_process` 返回错误，并将 work order 标记为 `Failed`。
+- 命令执行失败：`exec_command` 返回非零退出码时，execution 进入 `Failed`。
+- 进程启动失败：`spawn_process` 返回错误，并将 execution 标记为 `Failed`。
 - 进程不存在：读写或终止未知 `process_id` 会失败。
 - 非 PTY resize：对 pipe 进程调用 resize 会失败。
 
@@ -360,7 +360,7 @@ AER 复用了 Codex 的执行和 sandbox 相关实现。平台能力会随底层
 ### 带审批接入
 
 1. 配置 policy 和 `ApprovalMode`。
-2. 当 work order 进入 `AwaitingApproval` 时暂停执行。
+2. 当 execution 进入 `AwaitingApproval` 时暂停执行。
 3. 展示命令、cwd、权限和审批原因。
 4. 用户批准后调用 `run_approved_command` 或 `run_approved_process`。
 
@@ -392,9 +392,9 @@ AER 复用了 Codex 的执行和 sandbox 相关实现。平台能力会随底层
 
 这样可以把文件编辑产生的 diff 和 session / turn 绑定起来。上层可以展示“本轮改了什么”和“整个会话净改动是什么”。
 
-### 可以恢复 work order 状态吗？
+### 可以恢复 execution 状态吗？
 
-可以通过 `work_order_store_snapshot` 导出，再用 `replace_work_order_store_snapshot` 恢复。进程本身是本地运行资源，恢复 store snapshot 不等价于恢复已退出或已丢失的 OS 进程。
+可以通过 `execution_store_snapshot` 导出，再用 `replace_execution_store_snapshot` 恢复。进程本身是本地运行资源，恢复 store snapshot 不等价于恢复已退出或已丢失的 OS 进程。
 
 ### mock agent harness 的作用是什么？
 

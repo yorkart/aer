@@ -41,12 +41,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "aer-execution"
+version = "0.0.0"
+dependencies = [
+ "aer-events",
+ "codex-permission-profile",
+ "codex-utils-absolute-path",
+ "serde",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "aer-execution-orchestrator"
 version = "0.0.0"
 dependencies = [
  "aer-events",
  "aer-exec-policy",
- "aer-work-order",
+ "aer-execution",
  "codex-execpolicy",
  "codex-permission-profile",
  "codex-utils-absolute-path",
@@ -60,8 +71,8 @@ version = "0.0.0"
 dependencies = [
  "aer-events",
  "aer-exec-policy",
+ "aer-execution",
  "aer-execution-orchestrator",
- "aer-work-order",
  "codex-execpolicy",
  "codex-network-proxy",
  "codex-permission-profile",
@@ -82,9 +93,9 @@ dependencies = [
  "aer-diff-tracker",
  "aer-events",
  "aer-exec-policy",
+ "aer-execution",
  "aer-execution-orchestrator",
  "aer-process-runtime",
- "aer-work-order",
  "agent-execution-runtime",
  "codex-apply-patch",
  "codex-exec-server",
@@ -98,26 +109,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "aer-work-order"
-version = "0.0.0"
-dependencies = [
- "aer-events",
- "codex-permission-profile",
- "codex-utils-absolute-path",
- "serde",
- "thiserror 2.0.18",
-]
-
-[[package]]
 name = "agent-execution-runtime"
 version = "0.0.0"
 dependencies = [
  "aer-diff-tracker",
  "aer-events",
  "aer-exec-policy",
+ "aer-execution",
  "aer-execution-orchestrator",
  "aer-process-runtime",
- "aer-work-order",
  "codex-execpolicy",
  "codex-network-proxy",
  "codex-permission-profile",

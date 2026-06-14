@@ -7,21 +7,21 @@ use codex_protocol::models::SandboxPermissions;
 
 use crate::ApprovalRecord;
 use crate::CommandRequest;
-use crate::InMemoryWorkOrderStore;
+use crate::Execution;
+use crate::ExecutionError;
+use crate::ExecutionId;
+use crate::ExecutionStatus;
+use crate::InMemoryExecutionStore;
 use crate::PermissionProfileSnapshot;
-use crate::WorkOrder;
-use crate::WorkOrderError;
-use crate::WorkOrderId;
-use crate::WorkOrderStatus;
 use crate::audit::validate_transition;
 use crate::state::StoreState;
 
-impl InMemoryWorkOrderStore {
+impl InMemoryExecutionStore {
     pub fn create(
         &self,
         request: CommandRequest,
         permission_snapshot: PermissionProfileSnapshot,
-    ) -> Result<WorkOrder, WorkOrderError> {
+    ) -> Result<Execution, ExecutionError> {
         self.create_with_sandbox_permissions(
             request,
             permission_snapshot,
@@ -34,46 +34,46 @@ impl InMemoryWorkOrderStore {
         request: CommandRequest,
         permission_snapshot: PermissionProfileSnapshot,
         sandbox_permissions: SandboxPermissions,
-    ) -> Result<WorkOrder, WorkOrderError> {
+    ) -> Result<Execution, ExecutionError> {
         if request.argv.is_empty() {
-            return Err(WorkOrderError::EmptyCommand);
+            return Err(ExecutionError::EmptyCommand);
         }
 
         let mut state = self
             .state
             .lock()
-            .map_err(|_| WorkOrderError::StorePoisoned)?;
-        state.next_work_order += 1;
-        let id = WorkOrderId(format!("wo-{}", state.next_work_order));
+            .map_err(|_| ExecutionError::StorePoisoned)?;
+        state.next_execution += 1;
+        let id = ExecutionId(format!("wo-{}", state.next_execution));
         let now = unix_timestamp_ms();
-        let work_order = WorkOrder {
+        let execution = Execution {
             id: id.clone(),
             request,
             permission_snapshot,
             sandbox_permissions,
-            status: WorkOrderStatus::Created,
+            status: ExecutionStatus::Created,
             created_at_ms: now,
             updated_at_ms: now,
         };
-        state.work_orders.insert(id.0.clone(), work_order.clone());
+        state.executions.insert(id.0.clone(), execution.clone());
         Self::push_event_locked(
             &mut state,
             &id,
             RuntimeEventPayload::Begin {
-                status: WorkOrderStatus::Created.as_str().to_string(),
+                status: ExecutionStatus::Created.as_str().to_string(),
             },
         );
-        Ok(work_order)
+        Ok(execution)
     }
 
     pub fn request_approval(
         &self,
-        id: &WorkOrderId,
+        id: &ExecutionId,
         reason: impl Into<String>,
-    ) -> Result<WorkOrder, WorkOrderError> {
+    ) -> Result<Execution, ExecutionError> {
         self.transition(
             id,
-            WorkOrderStatus::AwaitingApproval,
+            ExecutionStatus::AwaitingApproval,
             RuntimeEventPayload::ApprovalRequested {
                 reason: reason.into(),
             },
@@ -82,36 +82,36 @@ impl InMemoryWorkOrderStore {
 
     pub fn resolve_approval(
         &self,
-        id: &WorkOrderId,
+        id: &ExecutionId,
         decision: ApprovalDecision,
         reason: Option<String>,
-    ) -> Result<WorkOrder, WorkOrderError> {
+    ) -> Result<Execution, ExecutionError> {
         let mut state = self
             .state
             .lock()
-            .map_err(|_| WorkOrderError::StorePoisoned)?;
+            .map_err(|_| ExecutionError::StorePoisoned)?;
         let current = state
-            .work_orders
+            .executions
             .get(id.0.as_str())
-            .ok_or_else(|| WorkOrderError::NotFound(id.0.clone()))?
+            .ok_or_else(|| ExecutionError::NotFound(id.0.clone()))?
             .status;
         if current.is_terminal() {
-            return Err(WorkOrderError::Terminal(current));
+            return Err(ExecutionError::Terminal(current));
         }
-        if current != WorkOrderStatus::AwaitingApproval {
-            return Err(WorkOrderError::InvalidTransition {
+        if current != ExecutionStatus::AwaitingApproval {
+            return Err(ExecutionError::InvalidTransition {
                 from: current,
-                to: WorkOrderStatus::Approved,
+                to: ExecutionStatus::Approved,
             });
         }
 
         let target = match decision {
-            ApprovalDecision::Approved => WorkOrderStatus::Approved,
-            ApprovalDecision::Denied => WorkOrderStatus::Denied,
+            ApprovalDecision::Approved => ExecutionStatus::Approved,
+            ApprovalDecision::Denied => ExecutionStatus::Denied,
         };
         let now = unix_timestamp_ms();
         let record = ApprovalRecord {
-            work_order_id: id.clone(),
+            execution_id: id.clone(),
             decision,
             reason: reason.clone(),
             created_at_ms: now,
@@ -121,13 +121,13 @@ impl InMemoryWorkOrderStore {
             .entry(id.0.clone())
             .or_default()
             .push(record);
-        let work_order = Self::set_status_locked(&mut state, id, target)?;
+        let execution = Self::set_status_locked(&mut state, id, target)?;
         Self::push_event_locked(
             &mut state,
             id,
             RuntimeEventPayload::ApprovalResolved { decision, reason },
         );
-        if target == WorkOrderStatus::Denied {
+        if target == ExecutionStatus::Denied {
             Self::push_event_locked(
                 &mut state,
                 id,
@@ -144,29 +144,29 @@ impl InMemoryWorkOrderStore {
                 },
             );
         }
-        Ok(work_order)
+        Ok(execution)
     }
 
-    pub fn start(&self, id: &WorkOrderId) -> Result<WorkOrder, WorkOrderError> {
+    pub fn start(&self, id: &ExecutionId) -> Result<Execution, ExecutionError> {
         self.transition(
             id,
-            WorkOrderStatus::Running,
+            ExecutionStatus::Running,
             RuntimeEventPayload::StatusChanged {
-                status: WorkOrderStatus::Running.as_str().to_string(),
+                status: ExecutionStatus::Running.as_str().to_string(),
             },
         )
     }
 
     pub fn complete(
         &self,
-        id: &WorkOrderId,
+        id: &ExecutionId,
         message: Option<String>,
-    ) -> Result<WorkOrder, WorkOrderError> {
+    ) -> Result<Execution, ExecutionError> {
         self.transition(
             id,
-            WorkOrderStatus::Completed,
+            ExecutionStatus::Completed,
             RuntimeEventPayload::End {
-                status: WorkOrderStatus::Completed.as_str().to_string(),
+                status: ExecutionStatus::Completed.as_str().to_string(),
                 message,
             },
         )
@@ -174,25 +174,25 @@ impl InMemoryWorkOrderStore {
 
     pub fn fail(
         &self,
-        id: &WorkOrderId,
+        id: &ExecutionId,
         message: Option<String>,
-    ) -> Result<WorkOrder, WorkOrderError> {
+    ) -> Result<Execution, ExecutionError> {
         self.transition(
             id,
-            WorkOrderStatus::Failed,
+            ExecutionStatus::Failed,
             RuntimeEventPayload::End {
-                status: WorkOrderStatus::Failed.as_str().to_string(),
+                status: ExecutionStatus::Failed.as_str().to_string(),
                 message,
             },
         )
     }
 
-    pub fn deny(&self, id: &WorkOrderId, reason: String) -> Result<WorkOrder, WorkOrderError> {
+    pub fn deny(&self, id: &ExecutionId, reason: String) -> Result<Execution, ExecutionError> {
         let mut state = self
             .state
             .lock()
-            .map_err(|_| WorkOrderError::StorePoisoned)?;
-        let work_order = Self::set_status_locked(&mut state, id, WorkOrderStatus::Denied)?;
+            .map_err(|_| ExecutionError::StorePoisoned)?;
+        let execution = Self::set_status_locked(&mut state, id, ExecutionStatus::Denied)?;
         Self::push_event_locked(
             &mut state,
             id,
@@ -204,59 +204,59 @@ impl InMemoryWorkOrderStore {
             &mut state,
             id,
             RuntimeEventPayload::End {
-                status: WorkOrderStatus::Denied.as_str().to_string(),
+                status: ExecutionStatus::Denied.as_str().to_string(),
                 message: Some(reason),
             },
         );
-        Ok(work_order)
+        Ok(execution)
     }
 
     pub fn cancel(
         &self,
-        id: &WorkOrderId,
+        id: &ExecutionId,
         reason: Option<String>,
-    ) -> Result<WorkOrder, WorkOrderError> {
+    ) -> Result<Execution, ExecutionError> {
         self.transition(
             id,
-            WorkOrderStatus::Cancelled,
+            ExecutionStatus::Cancelled,
             RuntimeEventPayload::Cancelled { reason },
         )
     }
 
     fn transition(
         &self,
-        id: &WorkOrderId,
-        to: WorkOrderStatus,
+        id: &ExecutionId,
+        to: ExecutionStatus,
         payload: RuntimeEventPayload,
-    ) -> Result<WorkOrder, WorkOrderError> {
+    ) -> Result<Execution, ExecutionError> {
         let mut state = self
             .state
             .lock()
-            .map_err(|_| WorkOrderError::StorePoisoned)?;
-        let work_order = Self::set_status_locked(&mut state, id, to)?;
+            .map_err(|_| ExecutionError::StorePoisoned)?;
+        let execution = Self::set_status_locked(&mut state, id, to)?;
         Self::push_event_locked(&mut state, id, payload);
-        Ok(work_order)
+        Ok(execution)
     }
 
     pub(crate) fn set_status_locked(
         state: &mut StoreState,
-        id: &WorkOrderId,
-        to: WorkOrderStatus,
-    ) -> Result<WorkOrder, WorkOrderError> {
-        let work_order = state
-            .work_orders
+        id: &ExecutionId,
+        to: ExecutionStatus,
+    ) -> Result<Execution, ExecutionError> {
+        let execution = state
+            .executions
             .get_mut(&id.0)
-            .ok_or_else(|| WorkOrderError::NotFound(id.0.clone()))?;
-        let from = work_order.status;
+            .ok_or_else(|| ExecutionError::NotFound(id.0.clone()))?;
+        let from = execution.status;
         validate_transition(from, to)?;
-        work_order.status = to;
-        work_order.updated_at_ms = unix_timestamp_ms();
-        Ok(work_order.clone())
+        execution.status = to;
+        execution.updated_at_ms = unix_timestamp_ms();
+        Ok(execution.clone())
     }
 
     pub(crate) fn push_event_locked(
         state: &mut StoreState,
-        id: &WorkOrderId,
+        id: &ExecutionId,
         payload: RuntimeEventPayload,
     ) {
         state.next_event += 1;
@@ -265,7 +265,7 @@ impl InMemoryWorkOrderStore {
             id: EventId(format!("evt-{sequence}")),
             sequence,
             timestamp_ms: unix_timestamp_ms(),
-            work_order_id: Some(id.clone()),
+            execution_id: Some(id.clone()),
             payload,
         };
         state.events.entry(id.0.clone()).or_default().push(event);

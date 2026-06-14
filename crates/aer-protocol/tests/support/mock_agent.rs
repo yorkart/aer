@@ -1,8 +1,14 @@
 use std::error::Error;
 
+use aer_execution::CommandRequest;
+use aer_execution::ExecutionMode;
+use aer_execution::SessionId;
 use aer_protocol::ApprovalRecordsResponse;
 use aer_protocol::ExecCommandRequest;
 use aer_protocol::ExecCommandResponse;
+use aer_protocol::ExecutionEventsResponse;
+use aer_protocol::ExecutionIdRequest;
+use aer_protocol::ExecutionResponse;
 use aer_protocol::FileDeltaSet;
 use aer_protocol::PermissionProfileSnapshot;
 use aer_protocol::ProcessAuditRecordsResponse;
@@ -15,13 +21,7 @@ use aer_protocol::SessionDiffLedger;
 use aer_protocol::SpawnProcessRequest;
 use aer_protocol::SpawnProcessResponse;
 use aer_protocol::TurnId;
-use aer_protocol::WorkOrderEventsResponse;
-use aer_protocol::WorkOrderIdRequest;
-use aer_protocol::WorkOrderResponse;
 use aer_protocol::WriteStdinRequest;
-use aer_work_order::CommandRequest;
-use aer_work_order::ExecutionMode;
-use aer_work_order::SessionId;
 use agent_execution_runtime::AgentExecutionRuntime;
 use agent_execution_runtime::RuntimeConfig;
 use codex_apply_patch::apply_patch;
@@ -119,7 +119,7 @@ impl MockAgentSession {
                 call.arguments,
                 |adapter, request| adapter.exec_command(request),
             ),
-            "run_approved_command" => self.route::<WorkOrderIdRequest, ExecCommandResponse, _>(
+            "run_approved_command" => self.route::<ExecutionIdRequest, ExecCommandResponse, _>(
                 call.arguments,
                 |adapter, request| adapter.run_approved_command(request),
             ),
@@ -149,20 +149,20 @@ impl MockAgentSession {
                     call.arguments,
                     |adapter, request| adapter.read_process_output(request),
                 ),
-            "get_work_order" => self.route::<WorkOrderIdRequest, WorkOrderResponse, _>(
+            "get_execution" => self.route::<ExecutionIdRequest, ExecutionResponse, _>(
                 call.arguments,
-                |adapter, request| adapter.get_work_order(request),
+                |adapter, request| adapter.get_execution(request),
             ),
-            "work_order_events" => self.route::<WorkOrderIdRequest, WorkOrderEventsResponse, _>(
+            "execution_events" => self.route::<ExecutionIdRequest, ExecutionEventsResponse, _>(
                 call.arguments,
-                |adapter, request| adapter.work_order_events(request),
+                |adapter, request| adapter.execution_events(request),
             ),
-            "work_order_process_records" => self
-                .route::<WorkOrderIdRequest, ProcessAuditRecordsResponse, _>(
+            "execution_process_records" => self
+                .route::<ExecutionIdRequest, ProcessAuditRecordsResponse, _>(
                     call.arguments,
-                    |adapter, request| adapter.work_order_process_records(request),
+                    |adapter, request| adapter.execution_process_records(request),
                 ),
-            "approval_records" => self.route::<WorkOrderIdRequest, ApprovalRecordsResponse, _>(
+            "approval_records" => self.route::<ExecutionIdRequest, ApprovalRecordsResponse, _>(
                 call.arguments,
                 |adapter, request| adapter.approval_records(request),
             ),

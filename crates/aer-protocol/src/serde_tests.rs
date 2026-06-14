@@ -1,11 +1,13 @@
+use aer_execution::ExecutionMode;
 use aer_execution_orchestrator::ExecutionRequest;
-use aer_work_order::ExecutionMode;
 use codex_utils_absolute_path::AbsolutePathBuf;
 
 use crate::ApprovalDecision;
 use crate::ApprovalMode;
 use crate::CommandRequest;
 use crate::ExecCommandRequest;
+use crate::ExecutionId;
+use crate::ExecutionStoreSnapshotResponse;
 use crate::PermissionProfileSnapshot;
 use crate::ProcessAuditRecord;
 use crate::ProcessAuditRecordsResponse;
@@ -15,8 +17,6 @@ use crate::ProtocolTerminalSize;
 use crate::ResolveApprovalRequest;
 use crate::RunApprovedProcessRequest;
 use crate::SpawnProcessRequest;
-use crate::WorkOrderId;
-use crate::WorkOrderStoreSnapshotResponse;
 
 fn command() -> CommandRequest {
     CommandRequest::new(
@@ -64,7 +64,7 @@ fn dto_requests_round_trip_through_json() -> Result<(), Box<dyn std::error::Erro
 #[test]
 fn approval_request_round_trips_through_json() -> Result<(), Box<dyn std::error::Error>> {
     let request = ResolveApprovalRequest {
-        work_order_id: WorkOrderId("wo-approval".to_string()),
+        execution_id: ExecutionId("wo-approval".to_string()),
         decision: ApprovalDecision::Approved,
         reason: Some("approved in protocol test".to_string()),
     };
@@ -80,7 +80,7 @@ fn approval_request_round_trips_through_json() -> Result<(), Box<dyn std::error:
 fn run_approved_process_request_round_trips_through_json() -> Result<(), Box<dyn std::error::Error>>
 {
     let request = RunApprovedProcessRequest {
-        work_order_id: WorkOrderId("wo-process".to_string()),
+        execution_id: ExecutionId("wo-process".to_string()),
         options: ProcessSpawnOptions::default(),
     };
 
@@ -93,16 +93,16 @@ fn run_approved_process_request_round_trips_through_json() -> Result<(), Box<dyn
 
 #[test]
 fn store_snapshot_response_round_trips_through_json() -> Result<(), Box<dyn std::error::Error>> {
-    let store = aer_work_order::InMemoryWorkOrderStore::default();
+    let store = aer_execution::InMemoryExecutionStore::default();
     store.create(command(), PermissionProfileSnapshot::read_only())?;
-    let response = WorkOrderStoreSnapshotResponse {
+    let response = ExecutionStoreSnapshotResponse {
         snapshot: store.snapshot()?,
     };
 
     let encoded = serde_json::to_string(&response)?;
-    let decoded: WorkOrderStoreSnapshotResponse = serde_json::from_str(&encoded)?;
+    let decoded: ExecutionStoreSnapshotResponse = serde_json::from_str(&encoded)?;
 
-    assert_eq!(decoded.snapshot.work_orders.len(), 1);
+    assert_eq!(decoded.snapshot.executions.len(), 1);
     Ok(())
 }
 
@@ -110,7 +110,7 @@ fn store_snapshot_response_round_trips_through_json() -> Result<(), Box<dyn std:
 fn process_audit_records_response_round_trips_through_json()
 -> Result<(), Box<dyn std::error::Error>> {
     let record = ProcessAuditRecord {
-        work_order_id: WorkOrderId("wo-1".to_string()),
+        execution_id: ExecutionId("wo-1".to_string()),
         process_id: ProcessId("proc-1".to_string()),
         last_state: Some("exited:0".to_string()),
         exit_code: Some(0),

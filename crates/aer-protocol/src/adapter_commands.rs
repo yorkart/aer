@@ -2,12 +2,12 @@ use agent_execution_runtime::RuntimeError;
 
 use crate::ExecCommandRequest;
 use crate::ExecCommandResponse;
+use crate::ExecutionIdRequest;
 use crate::ResolveApprovalRequest;
 use crate::ResolveApprovalResponse;
 use crate::RunApprovedProcessRequest;
 use crate::SpawnProcessRequest;
 use crate::SpawnProcessResponse;
-use crate::WorkOrderIdRequest;
 
 use super::RuntimeProtocolAdapter;
 
@@ -21,11 +21,11 @@ impl<'a> RuntimeProtocolAdapter<'a> {
 
     pub fn run_approved_command(
         &self,
-        request: WorkOrderIdRequest,
+        request: ExecutionIdRequest,
     ) -> Result<ExecCommandResponse, RuntimeError> {
         Ok(self
             .runtime
-            .run_approved_command(&request.work_order_id)?
+            .run_approved_command(&request.execution_id)?
             .into())
     }
 
@@ -42,7 +42,7 @@ impl<'a> RuntimeProtocolAdapter<'a> {
     ) -> Result<SpawnProcessResponse, RuntimeError> {
         Ok(self
             .runtime
-            .run_approved_process(&request.work_order_id, request.options.into())?
+            .run_approved_process(&request.execution_id, request.options.into())?
             .into())
     }
 
@@ -51,8 +51,8 @@ impl<'a> RuntimeProtocolAdapter<'a> {
         request: ResolveApprovalRequest,
     ) -> Result<ResolveApprovalResponse, RuntimeError> {
         Ok(ResolveApprovalResponse {
-            work_order: self.runtime.resolve_approval(
-                &request.work_order_id,
+            execution: self.runtime.resolve_approval(
+                &request.execution_id,
                 request.decision,
                 request.reason,
             )?,

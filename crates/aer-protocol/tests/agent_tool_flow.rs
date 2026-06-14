@@ -1,19 +1,19 @@
 mod support;
 
 use aer_events::ApprovalDecision;
+use aer_execution::ExecutionMode;
+use aer_execution::ExecutionStatus;
 use aer_protocol::ApprovalMode;
 use aer_protocol::CommandRequest;
 use aer_protocol::DiffSessionId;
 use aer_protocol::ExecCommandResponse;
+use aer_protocol::ExecutionEventsResponse;
+use aer_protocol::ExecutionResponse;
 use aer_protocol::ProcessSpawnOptions;
 use aer_protocol::ProtocolTerminalSize;
 use aer_protocol::ResolveApprovalResponse;
 use aer_protocol::SessionDiffSnapshot;
 use aer_protocol::SpawnProcessResponse;
-use aer_protocol::WorkOrderEventsResponse;
-use aer_protocol::WorkOrderResponse;
-use aer_work_order::ExecutionMode;
-use aer_work_order::WorkOrderStatus;
 use codex_protocol::models::SandboxPermissions;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde_json::json;
@@ -159,7 +159,7 @@ mod unix {
             ],
         )?;
         let allowed: ExecCommandResponse = serde_json::from_value(results[0].clone())?;
-        assert_eq!(allowed.work_order.status, WorkOrderStatus::Completed);
+        assert_eq!(allowed.execution.status, ExecutionStatus::Completed);
         assert_eq!(
             allowed
                 .runtime
@@ -169,7 +169,7 @@ mod unix {
         );
 
         let pending: ExecCommandResponse = serde_json::from_value(results[1].clone())?;
-        assert_eq!(pending.work_order.status, WorkOrderStatus::AwaitingApproval);
+        assert_eq!(pending.execution.status, ExecutionStatus::AwaitingApproval);
         assert!(pending.runtime.is_none());
 
         let approval_results = agent.run_turn(
@@ -178,7 +178,7 @@ mod unix {
                 ToolCall::new(
                     "resolve_approval",
                     json!({
-                        "work_order_id": pending.work_order.id,
+                        "execution_id": pending.execution.id,
                         "decision": ApprovalDecision::Approved,
                         "reason": "simulated user approval",
                     }),
@@ -186,23 +186,23 @@ mod unix {
                 ToolCall::new(
                     "run_approved_command",
                     json!({
-                        "work_order_id": pending.work_order.id,
+                        "execution_id": pending.execution.id,
                     }),
                 ),
                 ToolCall::new(
-                    "work_order_events",
+                    "execution_events",
                     json!({
-                        "work_order_id": pending.work_order.id,
+                        "execution_id": pending.execution.id,
                     }),
                 ),
             ],
         )?;
         let approved: ResolveApprovalResponse =
             serde_json::from_value(approval_results[0].clone())?;
-        assert_eq!(approved.work_order.status, WorkOrderStatus::Approved);
+        assert_eq!(approved.execution.status, ExecutionStatus::Approved);
 
         let rerun: ExecCommandResponse = serde_json::from_value(approval_results[1].clone())?;
-        assert_eq!(rerun.work_order.status, WorkOrderStatus::Completed);
+        assert_eq!(rerun.execution.status, ExecutionStatus::Completed);
         assert_eq!(
             rerun
                 .runtime
@@ -211,7 +211,7 @@ mod unix {
             Some("needs-approval\n")
         );
 
-        let events: WorkOrderEventsResponse = serde_json::from_value(approval_results[2].clone())?;
+        let events: ExecutionEventsResponse = serde_json::from_value(approval_results[2].clone())?;
         assert!(
             events.events.iter().any(|event| matches!(
                 event.payload,
@@ -264,7 +264,7 @@ mod unix {
         assert_eq!(stdin_results.len(), 2);
 
         let mut output = String::new();
-        let mut work_order = None;
+        let mut execution = None;
         let mut audit = None;
         for _ in 0..50 {
             let turn_results = agent.run_turn(
@@ -277,15 +277,15 @@ mod unix {
                         })?,
                     ),
                     ToolCall::new(
-                        "get_work_order",
+                        "get_execution",
                         json!({
-                            "work_order_id": spawned.work_order.id,
+                            "execution_id": spawned.execution.id,
                         }),
                     ),
                     ToolCall::new(
-                        "work_order_process_records",
+                        "execution_process_records",
                         json!({
-                            "work_order_id": spawned.work_order.id,
+                            "execution_id": spawned.execution.id,
                         }),
                     ),
                 ],
@@ -293,19 +293,19 @@ mod unix {
             let process_output: aer_protocol::ProcessOutputResponse =
                 serde_json::from_value(turn_results[0].clone())?;
             output = process_output.output.stdout;
-            let current_work_order: WorkOrderResponse =
+            let current_execution: ExecutionResponse =
                 serde_json::from_value(turn_results[1].clone())?;
             let current_audit: ProcessAuditRecordsResponse =
                 serde_json::from_value(turn_results[2].clone())?;
             if output.contains("process:tool-input")
-                && current_work_order.work_order.status == WorkOrderStatus::Completed
+                && current_execution.execution.status == ExecutionStatus::Completed
                 && current_audit
                     .records
                     .first()
                     .and_then(|record| record.exit_code)
                     == Some(0)
             {
-                work_order = Some(current_work_order);
+                execution = Some(current_execution);
                 audit = Some(current_audit);
                 break;
             }
@@ -313,8 +313,8 @@ mod unix {
         }
 
         assert!(output.contains("process:tool-input"));
-        let work_order = work_order.expect("process work order should complete");
-        assert_eq!(work_order.work_order.status, WorkOrderStatus::Completed);
+        let execution = execution.expect("process execution should complete");
+        assert_eq!(execution.execution.status, ExecutionStatus::Completed);
         let audit = audit.expect("process audit should be available");
         assert_eq!(audit.records.len(), 1);
         assert!(audit.records[0].stdout.contains("process:tool-input"));
@@ -341,7 +341,7 @@ mod unix {
             )],
         )?;
         let pending: SpawnProcessResponse = serde_json::from_value(results[0].clone())?;
-        assert_eq!(pending.work_order.status, WorkOrderStatus::AwaitingApproval);
+        assert_eq!(pending.execution.status, ExecutionStatus::AwaitingApproval);
         assert!(pending.process.is_none());
 
         let approval_results = agent.run_turn(
@@ -350,7 +350,7 @@ mod unix {
                 ToolCall::new(
                     "resolve_approval",
                     json!({
-                        "work_order_id": pending.work_order.id,
+                        "execution_id": pending.execution.id,
                         "decision": ApprovalDecision::Approved,
                         "reason": "simulated user approval",
                     }),
@@ -358,7 +358,7 @@ mod unix {
                 ToolCall::new(
                     "run_approved_process",
                     json!({
-                        "work_order_id": pending.work_order.id,
+                        "execution_id": pending.execution.id,
                         "options": ProcessSpawnOptions {
                             mode: aer_protocol::ManagedProcessMode::Pipe,
                             terminal_size: ProtocolTerminalSize::default(),
@@ -369,12 +369,12 @@ mod unix {
         )?;
         let approved: ResolveApprovalResponse =
             serde_json::from_value(approval_results[0].clone())?;
-        assert_eq!(approved.work_order.status, WorkOrderStatus::Approved);
+        assert_eq!(approved.execution.status, ExecutionStatus::Approved);
         let started: SpawnProcessResponse = serde_json::from_value(approval_results[1].clone())?;
 
         let process = started.process.expect("approved process is spawned");
         let mut output = String::new();
-        let mut work_order = None;
+        let mut execution = None;
         for _ in 0..50 {
             let turn_results = agent.run_turn(
                 "turn-3",
@@ -386,9 +386,9 @@ mod unix {
                         })?,
                     ),
                     ToolCall::new(
-                        "get_work_order",
+                        "get_execution",
                         json!({
-                            "work_order_id": started.work_order.id,
+                            "execution_id": started.execution.id,
                         }),
                     ),
                 ],
@@ -396,19 +396,19 @@ mod unix {
             let process_output: aer_protocol::ProcessOutputResponse =
                 serde_json::from_value(turn_results[0].clone())?;
             output = process_output.output.stdout;
-            let current_work_order: WorkOrderResponse =
+            let current_execution: ExecutionResponse =
                 serde_json::from_value(turn_results[1].clone())?;
             if output.contains("approved-bg")
-                && current_work_order.work_order.status == WorkOrderStatus::Completed
+                && current_execution.execution.status == ExecutionStatus::Completed
             {
-                work_order = Some(current_work_order);
+                execution = Some(current_execution);
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(output.contains("approved-bg"));
-        let work_order = work_order.expect("approved process work order should complete");
-        assert_eq!(work_order.work_order.status, WorkOrderStatus::Completed);
+        let execution = execution.expect("approved process execution should complete");
+        assert_eq!(execution.execution.status, ExecutionStatus::Completed);
         Ok(())
     }
 }

@@ -1,19 +1,19 @@
 use aer_exec_policy::ApprovalMode;
+use aer_execution::CommandRequest;
+use aer_execution::ExecutionStoreSnapshot;
+use aer_execution::PermissionProfileSnapshot;
 use aer_execution_orchestrator::ExecutionRequest;
 use aer_process_runtime::ManagedProcessMode;
 use aer_process_runtime::ManagedProcessOptions;
 use aer_process_runtime::TerminalSize;
-use aer_work_order::CommandRequest;
-use aer_work_order::PermissionProfileSnapshot;
-use aer_work_order::WorkOrderStoreSnapshot;
 use agent_execution_runtime::ManagedSpawnRequest;
 use codex_protocol::models::SandboxPermissions;
 use serde::Deserialize;
 use serde::Serialize;
 
 use crate::ApprovalDecision;
+use crate::ExecutionId;
 use crate::ProcessId;
-use crate::WorkOrderId;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExecCommandRequest {
@@ -129,20 +129,20 @@ pub struct ProcessIdRequest {
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
-pub struct WorkOrderIdRequest {
-    pub work_order_id: WorkOrderId,
+pub struct ExecutionIdRequest {
+    pub execution_id: ExecutionId,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ResolveApprovalRequest {
-    pub work_order_id: WorkOrderId,
+    pub execution_id: ExecutionId,
     pub decision: ApprovalDecision,
     pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RunApprovedProcessRequest {
-    pub work_order_id: WorkOrderId,
+    pub execution_id: ExecutionId,
     pub options: ProcessSpawnOptions,
 }
 
@@ -159,6 +159,6 @@ pub struct ResizeProcessRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorkOrderStoreSnapshotRequest {
-    pub snapshot: WorkOrderStoreSnapshot,
+pub struct ExecutionStoreSnapshotRequest {
+    pub snapshot: ExecutionStoreSnapshot,
 }

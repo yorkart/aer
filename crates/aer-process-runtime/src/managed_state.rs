@@ -4,8 +4,8 @@ use std::sync::Mutex;
 
 use aer_events::OutputStream;
 use aer_events::ProcessId;
-use aer_work_order::CommandRequest;
-use aer_work_order::WorkOrderId;
+use aer_execution::CommandRequest;
+use aer_execution::ExecutionId;
 use codex_utils_pty::ProcessHandle;
 use tokio::sync::mpsc;
 
@@ -27,7 +27,7 @@ pub(crate) struct ProcessManagerState {
 #[derive(Debug)]
 pub(crate) struct ManagedProcessRecord {
     pub(crate) id: ProcessId,
-    pub(crate) work_order_id: WorkOrderId,
+    pub(crate) execution_id: ExecutionId,
     pub(crate) command: CommandRequest,
     pub(crate) handle: ProcessHandle,
     pub(crate) mode: ManagedProcessMode,
@@ -43,7 +43,7 @@ pub(crate) struct ManagedProcessRecord {
 impl ManagedProcessRecord {
     pub(crate) fn new(
         id: ProcessId,
-        work_order_id: WorkOrderId,
+        execution_id: ExecutionId,
         command: CommandRequest,
         handle: ProcessHandle,
         mode: ManagedProcessMode,
@@ -51,7 +51,7 @@ impl ManagedProcessRecord {
     ) -> Self {
         Self {
             id,
-            work_order_id,
+            execution_id,
             command,
             handle,
             mode,
@@ -68,7 +68,7 @@ impl ManagedProcessRecord {
     pub(crate) fn snapshot(&self) -> ManagedProcessSnapshot {
         ManagedProcessSnapshot {
             id: self.id.clone(),
-            work_order_id: self.work_order_id.clone(),
+            execution_id: self.execution_id.clone(),
             argv: self.command.argv.clone(),
             cwd: self.command.cwd.clone(),
             mode: self.mode,
@@ -157,7 +157,7 @@ pub(crate) fn spawn_managed_process_watchers(
             record.exit_code = Some(exit_code);
             event = Some(ManagedProcessEvent {
                 process_id: process_id.clone(),
-                work_order_id: record.work_order_id.clone(),
+                execution_id: record.execution_id.clone(),
                 payload: ManagedProcessEventPayload::Exited { exit_code },
             });
         }
@@ -190,18 +190,18 @@ fn emit_output_event(
     let Some(sink) = event_sink else {
         return;
     };
-    let work_order_id = {
+    let execution_id = {
         let Ok(guard) = state.lock() else {
             return;
         };
         let Some(record) = guard.processes.get(&process_id.0) else {
             return;
         };
-        record.work_order_id.clone()
+        record.execution_id.clone()
     };
     sink(ManagedProcessEvent {
         process_id: process_id.clone(),
-        work_order_id,
+        execution_id,
         payload: ManagedProcessEventPayload::OutputDelta {
             stream,
             text: String::from_utf8_lossy(chunk).into_owned(),

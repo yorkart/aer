@@ -8,19 +8,19 @@ mod store_processes;
 mod store_queries;
 mod store_snapshot;
 
-pub use error::WorkOrderError;
+pub use error::ExecutionError;
 pub use models::ApprovalRecord;
 pub use models::CommandRequest;
+pub use models::Execution;
+pub use models::ExecutionAuditTrail;
+pub use models::ExecutionId;
 pub use models::ExecutionMode;
+pub use models::ExecutionStatus;
+pub use models::ExecutionStoreSnapshot;
 pub use models::PermissionProfileSnapshot;
 pub use models::ProcessAuditRecord;
 pub use models::SessionId;
-pub use models::WorkOrder;
-pub use models::WorkOrderAuditTrail;
-pub use models::WorkOrderId;
-pub use models::WorkOrderStatus;
-pub use models::WorkOrderStoreSnapshot;
-pub use store::InMemoryWorkOrderStore;
+pub use store::InMemoryExecutionStore;
 
 #[cfg(test)]
 mod tests;

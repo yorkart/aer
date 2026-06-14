@@ -2,9 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aer_exec_policy::PolicyAssessment;
+use aer_execution::Execution;
 use aer_execution_orchestrator::ExecutionRuntime;
 use aer_execution_orchestrator::RuntimeExecution;
-use aer_work_order::WorkOrder;
 use codex_network_proxy::NetworkProxy;
 use codex_sandboxing::SandboxTransformError;
 use tokio::task::JoinError;
@@ -48,14 +48,14 @@ impl LocalProcessRuntime {
     async fn execute_async(
         config: LocalProcessRuntimeConfig,
         network_proxy: Option<Arc<NetworkProxy>>,
-        work_order: WorkOrder,
+        execution: Execution,
         assessment: PolicyAssessment,
         sandbox_permissions: codex_protocol::models::SandboxPermissions,
     ) -> Result<RuntimeExecution, LocalProcessRuntimeError> {
         let launch = prepare_launch(
             &config,
-            &work_order.request,
-            &work_order.permission_snapshot,
+            &execution.request,
+            &execution.permission_snapshot,
             &assessment,
             sandbox_permissions,
             network_proxy.as_deref(),
@@ -112,7 +112,7 @@ impl ExecutionRuntime for LocalProcessRuntime {
 
     fn execute(
         &self,
-        work_order: &WorkOrder,
+        execution: &Execution,
         assessment: &PolicyAssessment,
         sandbox_permissions: codex_protocol::models::SandboxPermissions,
     ) -> Result<RuntimeExecution, Self::Error> {
@@ -123,7 +123,7 @@ impl ExecutionRuntime for LocalProcessRuntime {
         runtime.block_on(Self::execute_async(
             self.config.clone(),
             self.network_proxy.clone(),
-            work_order.clone(),
+            execution.clone(),
             assessment.clone(),
             sandbox_permissions,
         ))

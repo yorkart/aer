@@ -4,10 +4,10 @@ use std::sync::Mutex;
 
 use aer_events::ProcessId;
 use aer_exec_policy::PolicyAssessment;
-use aer_work_order::CommandRequest;
-use aer_work_order::PermissionProfileSnapshot;
-use aer_work_order::WorkOrder;
-use aer_work_order::WorkOrderId;
+use aer_execution::CommandRequest;
+use aer_execution::Execution;
+use aer_execution::ExecutionId;
+use aer_execution::PermissionProfileSnapshot;
 use codex_network_proxy::NetworkProxy;
 use codex_protocol::models::SandboxPermissions;
 use codex_utils_pty::SpawnedProcess;
@@ -82,15 +82,15 @@ impl LocalProcessManager {
     pub fn spawn_managed(
         &self,
         request: &CommandRequest,
-        work_order_id: WorkOrderId,
+        execution_id: ExecutionId,
     ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
-        self.spawn_managed_with_options(request, work_order_id, ManagedProcessOptions::default())
+        self.spawn_managed_with_options(request, execution_id, ManagedProcessOptions::default())
     }
 
     pub fn spawn_managed_with_options(
         &self,
         request: &CommandRequest,
-        work_order_id: WorkOrderId,
+        execution_id: ExecutionId,
         options: ManagedProcessOptions,
     ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
         let assessment = PolicyAssessment {
@@ -106,24 +106,24 @@ impl LocalProcessManager {
             &permission_snapshot,
             &assessment,
             SandboxPermissions::RequireEscalated,
-            work_order_id,
+            execution_id,
             options,
         )
     }
 
-    pub fn spawn_managed_work_order(
+    pub fn spawn_managed_execution(
         &self,
-        work_order: &WorkOrder,
+        execution: &Execution,
         assessment: &PolicyAssessment,
         sandbox_permissions: SandboxPermissions,
         options: ManagedProcessOptions,
     ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
         self.spawn_managed_prepared(
-            &work_order.request,
-            &work_order.permission_snapshot,
+            &execution.request,
+            &execution.permission_snapshot,
             assessment,
             sandbox_permissions,
-            work_order.id.clone(),
+            execution.id.clone(),
             options,
         )
     }
@@ -134,7 +134,7 @@ impl LocalProcessManager {
         permission_snapshot: &PermissionProfileSnapshot,
         assessment: &PolicyAssessment,
         sandbox_permissions: SandboxPermissions,
-        work_order_id: WorkOrderId,
+        execution_id: ExecutionId,
         options: ManagedProcessOptions,
     ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
         let config = self.config.clone();
@@ -195,7 +195,7 @@ impl LocalProcessManager {
             let process_id = ProcessId(format!("proc-{}", guard.next_process));
             let record = ManagedProcessRecord::new(
                 process_id.clone(),
-                work_order_id,
+                execution_id,
                 request,
                 session,
                 options.mode,
@@ -347,7 +347,7 @@ impl LocalProcessManager {
         let event = self.event_sink.as_ref().map(|sink| {
             let event = ManagedProcessEvent {
                 process_id: snapshot.id.clone(),
-                work_order_id: snapshot.work_order_id.clone(),
+                execution_id: snapshot.execution_id.clone(),
                 payload: ManagedProcessEventPayload::ProcessState {
                     state: "terminated".to_string(),
                 },
@@ -391,7 +391,7 @@ impl LocalProcessManager {
             let event = self.event_sink.as_ref().map(|sink| {
                 let event = ManagedProcessEvent {
                     process_id: snapshot.id.clone(),
-                    work_order_id: snapshot.work_order_id.clone(),
+                    execution_id: snapshot.execution_id.clone(),
                     payload: ManagedProcessEventPayload::ProcessState {
                         state: "interrupted".to_string(),
                     },

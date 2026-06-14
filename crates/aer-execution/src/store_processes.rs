@@ -1,32 +1,32 @@
 use aer_events::OutputStream;
 use aer_events::ProcessId;
 
-use crate::InMemoryWorkOrderStore;
+use crate::Execution;
+use crate::ExecutionError;
+use crate::ExecutionId;
+use crate::ExecutionStatus;
+use crate::InMemoryExecutionStore;
 use crate::ProcessAuditRecord;
-use crate::WorkOrder;
-use crate::WorkOrderError;
-use crate::WorkOrderId;
-use crate::WorkOrderStatus;
 use crate::audit::process_records_from_events;
 
-impl InMemoryWorkOrderStore {
+impl InMemoryExecutionStore {
     pub fn process_records(
         &self,
-        id: &WorkOrderId,
-    ) -> Result<Vec<ProcessAuditRecord>, WorkOrderError> {
+        id: &ExecutionId,
+    ) -> Result<Vec<ProcessAuditRecord>, ExecutionError> {
         let events = self.events(id)?;
         Ok(process_records_from_events(id, &events))
     }
 
-    pub fn list_process_records(&self) -> Result<Vec<ProcessAuditRecord>, WorkOrderError> {
+    pub fn list_process_records(&self) -> Result<Vec<ProcessAuditRecord>, ExecutionError> {
         let state = self
             .state
             .lock()
-            .map_err(|_| WorkOrderError::StorePoisoned)?;
+            .map_err(|_| ExecutionError::StorePoisoned)?;
         let mut records = Vec::new();
         for (key, events) in &state.events {
-            let id = WorkOrderId(key.clone());
-            if state.work_orders.contains_key(key) {
+            let id = ExecutionId(key.clone());
+            if state.executions.contains_key(key) {
                 records.extend(process_records_from_events(&id, events));
             }
         }
@@ -35,16 +35,16 @@ impl InMemoryWorkOrderStore {
 
     pub fn record_process_state(
         &self,
-        id: &WorkOrderId,
+        id: &ExecutionId,
         process_id: ProcessId,
         state: impl Into<String>,
-    ) -> Result<(), WorkOrderError> {
+    ) -> Result<(), ExecutionError> {
         let mut store_state = self
             .state
             .lock()
-            .map_err(|_| WorkOrderError::StorePoisoned)?;
-        if !store_state.work_orders.contains_key(&id.0) {
-            return Err(WorkOrderError::NotFound(id.0.clone()));
+            .map_err(|_| ExecutionError::StorePoisoned)?;
+        if !store_state.executions.contains_key(&id.0) {
+            return Err(ExecutionError::NotFound(id.0.clone()));
         }
         Self::push_event_locked(
             &mut store_state,
@@ -59,17 +59,17 @@ impl InMemoryWorkOrderStore {
 
     pub fn record_output_delta(
         &self,
-        id: &WorkOrderId,
+        id: &ExecutionId,
         process_id: ProcessId,
         stream: OutputStream,
         text: impl Into<String>,
-    ) -> Result<(), WorkOrderError> {
+    ) -> Result<(), ExecutionError> {
         let mut store_state = self
             .state
             .lock()
-            .map_err(|_| WorkOrderError::StorePoisoned)?;
-        if !store_state.work_orders.contains_key(&id.0) {
-            return Err(WorkOrderError::NotFound(id.0.clone()));
+            .map_err(|_| ExecutionError::StorePoisoned)?;
+        if !store_state.executions.contains_key(&id.0) {
+            return Err(ExecutionError::NotFound(id.0.clone()));
         }
         Self::push_event_locked(
             &mut store_state,
@@ -85,28 +85,28 @@ impl InMemoryWorkOrderStore {
 
     pub fn finish_running_process(
         &self,
-        id: &WorkOrderId,
+        id: &ExecutionId,
         process_id: ProcessId,
         exit_code: i32,
-    ) -> Result<WorkOrder, WorkOrderError> {
+    ) -> Result<Execution, ExecutionError> {
         let mut state = self
             .state
             .lock()
-            .map_err(|_| WorkOrderError::StorePoisoned)?;
+            .map_err(|_| ExecutionError::StorePoisoned)?;
         let current = state
-            .work_orders
+            .executions
             .get(id.0.as_str())
-            .ok_or_else(|| WorkOrderError::NotFound(id.0.clone()))?
+            .ok_or_else(|| ExecutionError::NotFound(id.0.clone()))?
             .status;
         if current.is_terminal() {
-            return Err(WorkOrderError::Terminal(current));
+            return Err(ExecutionError::Terminal(current));
         }
         let target = if exit_code == 0 {
-            WorkOrderStatus::Completed
+            ExecutionStatus::Completed
         } else {
-            WorkOrderStatus::Failed
+            ExecutionStatus::Failed
         };
-        let work_order = Self::set_status_locked(&mut state, id, target)?;
+        let execution = Self::set_status_locked(&mut state, id, target)?;
         Self::push_event_locked(
             &mut state,
             id,
@@ -123,6 +123,6 @@ impl InMemoryWorkOrderStore {
                 message: Some(format!("process exited with code {exit_code}")),
             },
         );
-        Ok(work_order)
+        Ok(execution)
     }
 }

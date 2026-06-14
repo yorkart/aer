@@ -128,7 +128,7 @@ PermissionProfileSnapshot {
 - `crates/aer-exec-policy`: AER assessment adapter over copied
   `codex-execpolicy` and `codex-shell-command`, keeping Codex config/session
   logic out of the runtime API.
-- `crates/aer-execution-orchestrator`: minimal work-order orchestration that
+- `crates/aer-execution-orchestrator`: minimal execution orchestration that
   routes policy outcomes to denied, awaiting-approval, or runtime execution.
 - `crates/aer-protocol`: serializable public DTOs for Agent-facing execution
   APIs. Keep it as a thin wire/API contract over runtime types; execution logic
@@ -136,26 +136,26 @@ PermissionProfileSnapshot {
   methods should stay mechanical DTO-to-runtime mappings.
 - `crates/aer-process-runtime`: local process runtime adapter over copied
   `codex-utils-pty`, currently covering non-interactive pipe execution, exit
-  status, timeout, capped stdout/stderr collection, and background pipe process
+  status, timeout, capped stdout/stderr collection, and managed pipe process
   management with list/read/write/interrupt/terminate operations, PTY
   spawn/resize, and optional managed-process event sinks for output deltas and
   exit state.
-- `crates/aer-work-order`: immutable request snapshots, status machine, audit
+- `crates/aer-execution`: immutable request snapshots, status machine, audit
   events, approval records, event-derived process audit records, output delta
   events, terminal results, and serializable store snapshots for audit/state
   persistence.
 - `crates/agent-execution-runtime`: small facade crate that re-exports the
   current AER-owned API and the permission profile surface. Its
   `AgentExecutionRuntime` type is the agent-facing composition layer for local
-  execution, background/PTY process control, running background terminal
-  listing, and work-order/event reads. Keep policy, process, and copied Codex
+  execution, managed/PTY process control, running terminal
+  listing, and execution/event reads. Keep policy, process, and copied Codex
   implementation details in their own crates; the facade should stay thin.
 
 ## AER-Owned Crates To Add Next
 
 - `aer-process-runtime` richer lifecycle support: continue adapting
   `codex-rs/core/src/unified_exec` concepts for durable process metadata if the
-  runtime later needs restart-aware inspection. `aer-work-order` snapshots can
+  runtime later needs restart-aware inspection. `aer-execution` snapshots can
   persist request/audit state, but do not pretend OS process handles can be
   restored after runtime restart.
 - `aer-protocol` request/response expansion as Agent-layer needs become
