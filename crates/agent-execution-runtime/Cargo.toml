@@ -1,12 +1,12 @@
 [package]
-name = "agent-execution-kernel"
+name = "agent-execution-runtime"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Facade crate for the AER agent execution kernel."
+description = "Facade crate for the AER agent execution runtime."
 
 [lib]
-name = "agent_execution_kernel"
+name = "agent_execution_runtime"
 path = "src/lib.rs"
 doctest = false
 

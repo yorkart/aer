@@ -1,6 +1,6 @@
 # Codex Sync Boundaries
 
-This repository is organized as a Codex-derived execution kernel. Code that is
+This repository is organized as a Codex-derived execution runtime. Code that is
 expensive or risky to reimplement should stay in small crates whose shape is
 close to upstream Codex, so future Codex updates can be reviewed with direct
 crate/file diffs.
@@ -123,17 +123,17 @@ PermissionProfileSnapshot {
   AER-owned `FileDeltaSet` inputs, while the session ledger is AER-owned glue for
   grouping multiple turns under one session. It also accepts
   `codex-apply-patch` committed deltas via conversion.
-- `crates/aer-events`: stable execution-kernel event payloads that are not tied
+- `crates/aer-events`: stable execution-runtime event payloads that are not tied
   to any Codex UI/session protocol.
 - `crates/aer-exec-policy`: AER assessment adapter over copied
   `codex-execpolicy` and `codex-shell-command`, keeping Codex config/session
-  logic out of the kernel API.
+  logic out of the runtime API.
 - `crates/aer-execution-orchestrator`: minimal work-order orchestration that
   routes policy outcomes to denied, awaiting-approval, or runtime execution.
 - `crates/aer-protocol`: serializable public DTOs for Agent-facing execution
-  APIs. Keep it as a thin wire/API contract over kernel types; execution logic
-  belongs in `agent-execution-kernel` and lower runtime crates. Its adapter
-  methods should stay mechanical DTO-to-kernel mappings.
+  APIs. Keep it as a thin wire/API contract over runtime types; execution logic
+  belongs in `agent-execution-runtime` and lower runtime crates. Its adapter
+  methods should stay mechanical DTO-to-runtime mappings.
 - `crates/aer-process-runtime`: local process runtime adapter over copied
   `codex-utils-pty`, currently covering non-interactive pipe execution, exit
   status, timeout, capped stdout/stderr collection, and background pipe process
@@ -144,25 +144,25 @@ PermissionProfileSnapshot {
   events, approval records, event-derived process audit records, output delta
   events, terminal results, and serializable store snapshots for audit/state
   persistence.
-- `crates/agent-execution-kernel`: small facade crate that re-exports the
-  current AER-owned API and the permission profile surface. Its `Kernel` type is
-  the agent-facing composition layer for local execution, background/PTY process
-  control, running background terminal listing, and work-order/event reads. Keep
-  policy, process, and copied Codex implementation details in their own crates;
-  the facade should stay thin.
+- `crates/agent-execution-runtime`: small facade crate that re-exports the
+  current AER-owned API and the permission profile surface. Its
+  `AgentExecutionRuntime` type is the agent-facing composition layer for local
+  execution, background/PTY process control, running background terminal
+  listing, and work-order/event reads. Keep policy, process, and copied Codex
+  implementation details in their own crates; the facade should stay thin.
 
 ## AER-Owned Crates To Add Next
 
 - `aer-process-runtime` richer lifecycle support: continue adapting
   `codex-rs/core/src/unified_exec` concepts for durable process metadata if the
-  kernel later needs restart-aware inspection. `aer-work-order` snapshots can
+  runtime later needs restart-aware inspection. `aer-work-order` snapshots can
   persist request/audit state, but do not pretend OS process handles can be
-  restored after kernel restart.
+  restored after runtime restart.
 - `aer-protocol` request/response expansion as Agent-layer needs become
   concrete.
 
-## Do Not Copy Into Kernel
+## Do Not Copy Into Runtime
 
 Do not copy Codex TUI, model provider, session/model context, prompt logic,
-plugin marketplace, skills, or backend client crates into the execution kernel.
+plugin marketplace, skills, or backend client crates into the execution runtime.
 Those are Agent/product-layer concerns.

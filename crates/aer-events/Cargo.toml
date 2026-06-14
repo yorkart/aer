@@ -3,7 +3,7 @@ name = "aer-events"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Stable execution-kernel event protocol for AER."
+description = "Stable execution-runtime event protocol for AER."
 
 [lib]
 name = "aer_events"

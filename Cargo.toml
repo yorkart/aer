@@ -7,7 +7,7 @@ members = [
     "crates/aer-protocol",
     "crates/aer-process-runtime",
     "crates/aer-work-order",
-    "crates/agent-execution-kernel",
+    "crates/agent-execution-runtime",
     "crates/codex-execpolicy",
     "crates/codex-apply-patch",
     "crates/codex-exec-server",
@@ -43,7 +43,7 @@ aer-exec-policy = { path = "crates/aer-exec-policy" }
 aer-protocol = { path = "crates/aer-protocol" }
 aer-process-runtime = { path = "crates/aer-process-runtime" }
 aer-work-order = { path = "crates/aer-work-order" }
-agent-execution-kernel = { path = "crates/agent-execution-kernel" }
+agent-execution-runtime = { path = "crates/agent-execution-runtime" }
 anyhow = "1"
 assert_cmd = "2"
 assert_matches = "1.5.0"

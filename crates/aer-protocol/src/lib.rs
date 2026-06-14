@@ -8,8 +8,8 @@ pub use aer_diff_tracker::TurnDiffSnapshot;
 pub use aer_diff_tracker::TurnDiffTracker;
 pub use aer_diff_tracker::TurnId;
 pub use aer_events::ApprovalDecision;
-pub use aer_events::KernelEvent;
 pub use aer_events::ProcessId;
+pub use aer_events::RuntimeEvent;
 pub use aer_events::WorkOrderId;
 pub use aer_exec_policy::ApprovalMode;
 pub use aer_exec_policy::PolicyAssessment;
@@ -27,11 +27,11 @@ pub use aer_work_order::PermissionProfileSnapshot;
 pub use aer_work_order::ProcessAuditRecord;
 pub use aer_work_order::WorkOrder;
 pub use aer_work_order::WorkOrderStoreSnapshot;
-use agent_execution_kernel::BackgroundSpawnRequest;
-use agent_execution_kernel::BackgroundSpawnSubmission;
-pub use agent_execution_kernel::BackgroundTerminalInfo;
-use agent_execution_kernel::Kernel;
-use agent_execution_kernel::KernelError;
+use agent_execution_runtime::AgentExecutionRuntime;
+use agent_execution_runtime::BackgroundSpawnRequest;
+use agent_execution_runtime::BackgroundSpawnSubmission;
+pub use agent_execution_runtime::BackgroundTerminalInfo;
+use agent_execution_runtime::RuntimeError;
 use codex_protocol::models::SandboxPermissions;
 use serde::Deserialize;
 use serde::Serialize;
@@ -234,7 +234,7 @@ pub struct ListBackgroundTerminalsResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KernelSnapshotResponse {
+pub struct RuntimeSnapshotResponse {
     pub work_orders: Vec<WorkOrder>,
     pub processes: Vec<ManagedProcessSnapshot>,
     pub background_terminals: Vec<BackgroundTerminalInfo>,
@@ -252,7 +252,7 @@ pub struct ListWorkOrdersResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkOrderEventsResponse {
-    pub events: Vec<KernelEvent>,
+    pub events: Vec<RuntimeEvent>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -290,28 +290,28 @@ impl AckResponse {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct KernelProtocolAdapter<'a> {
-    kernel: &'a Kernel,
+pub struct RuntimeProtocolAdapter<'a> {
+    runtime: &'a AgentExecutionRuntime,
 }
 
-impl<'a> KernelProtocolAdapter<'a> {
-    pub fn new(kernel: &'a Kernel) -> Self {
-        Self { kernel }
+impl<'a> RuntimeProtocolAdapter<'a> {
+    pub fn new(runtime: &'a AgentExecutionRuntime) -> Self {
+        Self { runtime }
     }
 
     pub fn exec_command(
         &self,
         request: ExecCommandRequest,
-    ) -> Result<ExecCommandResponse, KernelError> {
-        Ok(self.kernel.exec_command(request.into())?.into())
+    ) -> Result<ExecCommandResponse, RuntimeError> {
+        Ok(self.runtime.exec_command(request.into())?.into())
     }
 
     pub fn run_approved_command(
         &self,
         request: WorkOrderIdRequest,
-    ) -> Result<ExecCommandResponse, KernelError> {
+    ) -> Result<ExecCommandResponse, RuntimeError> {
         Ok(self
-            .kernel
+            .runtime
             .run_approved_command(&request.work_order_id)?
             .into())
     }
@@ -319,91 +319,91 @@ impl<'a> KernelProtocolAdapter<'a> {
     pub fn spawn_process(
         &self,
         request: SpawnProcessRequest,
-    ) -> Result<SpawnProcessResponse, KernelError> {
-        Ok(self.kernel.spawn_process(request.into())?.into())
+    ) -> Result<SpawnProcessResponse, RuntimeError> {
+        Ok(self.runtime.spawn_process(request.into())?.into())
     }
 
     pub fn run_approved_process(
         &self,
         request: RunApprovedProcessRequest,
-    ) -> Result<SpawnProcessResponse, KernelError> {
+    ) -> Result<SpawnProcessResponse, RuntimeError> {
         Ok(self
-            .kernel
+            .runtime
             .run_approved_process(&request.work_order_id, request.options.into())?
             .into())
     }
 
-    pub fn list_processes(&self) -> Result<ListProcessesResponse, KernelError> {
+    pub fn list_processes(&self) -> Result<ListProcessesResponse, RuntimeError> {
         Ok(ListProcessesResponse {
-            processes: self.kernel.list_processes()?,
+            processes: self.runtime.list_processes()?,
         })
     }
 
     pub fn list_background_terminals(
         &self,
-    ) -> Result<ListBackgroundTerminalsResponse, KernelError> {
+    ) -> Result<ListBackgroundTerminalsResponse, RuntimeError> {
         Ok(ListBackgroundTerminalsResponse {
-            terminals: self.kernel.list_background_terminals()?,
+            terminals: self.runtime.list_background_terminals()?,
         })
     }
 
-    pub fn snapshot(&self) -> Result<KernelSnapshotResponse, KernelError> {
-        Ok(KernelSnapshotResponse {
-            work_orders: self.kernel.list_work_orders()?,
-            processes: self.kernel.list_processes()?,
-            background_terminals: self.kernel.list_background_terminals()?,
+    pub fn snapshot(&self) -> Result<RuntimeSnapshotResponse, RuntimeError> {
+        Ok(RuntimeSnapshotResponse {
+            work_orders: self.runtime.list_work_orders()?,
+            processes: self.runtime.list_processes()?,
+            background_terminals: self.runtime.list_background_terminals()?,
         })
     }
 
-    pub fn list_work_orders(&self) -> Result<ListWorkOrdersResponse, KernelError> {
+    pub fn list_work_orders(&self) -> Result<ListWorkOrdersResponse, RuntimeError> {
         Ok(ListWorkOrdersResponse {
-            work_orders: self.kernel.list_work_orders()?,
+            work_orders: self.runtime.list_work_orders()?,
         })
     }
 
     pub fn get_work_order(
         &self,
         request: WorkOrderIdRequest,
-    ) -> Result<WorkOrderResponse, KernelError> {
+    ) -> Result<WorkOrderResponse, RuntimeError> {
         Ok(WorkOrderResponse {
-            work_order: self.kernel.get_work_order(&request.work_order_id)?,
+            work_order: self.runtime.get_work_order(&request.work_order_id)?,
         })
     }
 
     pub fn get_process(
         &self,
         request: ProcessIdRequest,
-    ) -> Result<ProcessSnapshotResponse, KernelError> {
+    ) -> Result<ProcessSnapshotResponse, RuntimeError> {
         Ok(ProcessSnapshotResponse {
-            process: self.kernel.get_process(&request.process_id)?,
+            process: self.runtime.get_process(&request.process_id)?,
         })
     }
 
     pub fn read_process_output(
         &self,
         request: ProcessIdRequest,
-    ) -> Result<ProcessOutputResponse, KernelError> {
+    ) -> Result<ProcessOutputResponse, RuntimeError> {
         Ok(ProcessOutputResponse {
-            output: self.kernel.read_process_output(&request.process_id)?,
+            output: self.runtime.read_process_output(&request.process_id)?,
         })
     }
 
-    pub fn write_stdin(&self, request: WriteStdinRequest) -> Result<AckResponse, KernelError> {
-        self.kernel
+    pub fn write_stdin(&self, request: WriteStdinRequest) -> Result<AckResponse, RuntimeError> {
+        self.runtime
             .write_stdin(&request.process_id, request.bytes)?;
         Ok(AckResponse::OK)
     }
 
-    pub fn close_stdin(&self, request: ProcessIdRequest) -> Result<AckResponse, KernelError> {
-        self.kernel.close_stdin(&request.process_id)?;
+    pub fn close_stdin(&self, request: ProcessIdRequest) -> Result<AckResponse, RuntimeError> {
+        self.runtime.close_stdin(&request.process_id)?;
         Ok(AckResponse::OK)
     }
 
     pub fn resize_process(
         &self,
         request: ResizeProcessRequest,
-    ) -> Result<AckResponse, KernelError> {
-        self.kernel
+    ) -> Result<AckResponse, RuntimeError> {
+        self.runtime
             .resize(&request.process_id, request.size.into())?;
         Ok(AckResponse::OK)
     }
@@ -411,41 +411,43 @@ impl<'a> KernelProtocolAdapter<'a> {
     pub fn interrupt_process(
         &self,
         request: ProcessIdRequest,
-    ) -> Result<ProcessSnapshotResponse, KernelError> {
+    ) -> Result<ProcessSnapshotResponse, RuntimeError> {
         Ok(ProcessSnapshotResponse {
-            process: self.kernel.interrupt_process(&request.process_id)?,
+            process: self.runtime.interrupt_process(&request.process_id)?,
         })
     }
 
     pub fn terminate_process(
         &self,
         request: ProcessIdRequest,
-    ) -> Result<ProcessSnapshotResponse, KernelError> {
+    ) -> Result<ProcessSnapshotResponse, RuntimeError> {
         Ok(ProcessSnapshotResponse {
-            process: self.kernel.terminate_process(&request.process_id)?,
+            process: self.runtime.terminate_process(&request.process_id)?,
         })
     }
 
     pub fn work_order_events(
         &self,
         request: WorkOrderIdRequest,
-    ) -> Result<WorkOrderEventsResponse, KernelError> {
+    ) -> Result<WorkOrderEventsResponse, RuntimeError> {
         Ok(WorkOrderEventsResponse {
-            events: self.kernel.work_order_events(&request.work_order_id)?,
+            events: self.runtime.work_order_events(&request.work_order_id)?,
         })
     }
 
-    pub fn work_order_store_snapshot(&self) -> Result<WorkOrderStoreSnapshotResponse, KernelError> {
+    pub fn work_order_store_snapshot(
+        &self,
+    ) -> Result<WorkOrderStoreSnapshotResponse, RuntimeError> {
         Ok(WorkOrderStoreSnapshotResponse {
-            snapshot: self.kernel.work_order_store_snapshot()?,
+            snapshot: self.runtime.work_order_store_snapshot()?,
         })
     }
 
     pub fn replace_work_order_store_snapshot(
         &self,
         request: WorkOrderStoreSnapshotRequest,
-    ) -> Result<AckResponse, KernelError> {
-        self.kernel
+    ) -> Result<AckResponse, RuntimeError> {
+        self.runtime
             .replace_work_order_store_snapshot(request.snapshot)?;
         Ok(AckResponse::OK)
     }
@@ -453,35 +455,35 @@ impl<'a> KernelProtocolAdapter<'a> {
     pub fn approval_records(
         &self,
         request: WorkOrderIdRequest,
-    ) -> Result<ApprovalRecordsResponse, KernelError> {
+    ) -> Result<ApprovalRecordsResponse, RuntimeError> {
         Ok(ApprovalRecordsResponse {
-            records: self.kernel.approval_records(&request.work_order_id)?,
+            records: self.runtime.approval_records(&request.work_order_id)?,
         })
     }
 
     pub fn work_order_process_records(
         &self,
         request: WorkOrderIdRequest,
-    ) -> Result<ProcessAuditRecordsResponse, KernelError> {
+    ) -> Result<ProcessAuditRecordsResponse, RuntimeError> {
         Ok(ProcessAuditRecordsResponse {
             records: self
-                .kernel
+                .runtime
                 .work_order_process_records(&request.work_order_id)?,
         })
     }
 
-    pub fn list_process_records(&self) -> Result<ProcessAuditRecordsResponse, KernelError> {
+    pub fn list_process_records(&self) -> Result<ProcessAuditRecordsResponse, RuntimeError> {
         Ok(ProcessAuditRecordsResponse {
-            records: self.kernel.list_process_records()?,
+            records: self.runtime.list_process_records()?,
         })
     }
 
     pub fn resolve_approval(
         &self,
         request: ResolveApprovalRequest,
-    ) -> Result<ResolveApprovalResponse, KernelError> {
+    ) -> Result<ResolveApprovalResponse, RuntimeError> {
         Ok(ResolveApprovalResponse {
-            work_order: self.kernel.resolve_approval(
+            work_order: self.runtime.resolve_approval(
                 &request.work_order_id,
                 request.decision,
                 request.reason,
@@ -507,19 +509,19 @@ mod tests {
     }
 
     #[test]
-    fn exec_request_converts_to_kernel_request() {
+    fn exec_request_converts_to_runtime_request() {
         let request = ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
-        let kernel_request = ExecutionRequest::from(request);
-        assert_eq!(kernel_request.command.argv, ["/bin/echo", "hello"]);
-        assert_eq!(kernel_request.approval_mode, ApprovalMode::OnRequest);
+        let runtime_request = ExecutionRequest::from(request);
+        assert_eq!(runtime_request.command.argv, ["/bin/echo", "hello"]);
+        assert_eq!(runtime_request.approval_mode, ApprovalMode::OnRequest);
     }
 
     #[test]
-    fn spawn_request_converts_to_kernel_request() {
+    fn spawn_request_converts_to_runtime_request() {
         let request = SpawnProcessRequest::new(command(), PermissionProfileSnapshot::read_only());
-        let kernel_request = BackgroundSpawnRequest::from(request);
-        assert_eq!(kernel_request.command.argv, ["/bin/echo", "hello"]);
-        assert_eq!(kernel_request.approval_mode, ApprovalMode::OnRequest);
+        let runtime_request = BackgroundSpawnRequest::from(request);
+        assert_eq!(runtime_request.command.argv, ["/bin/echo", "hello"]);
+        assert_eq!(runtime_request.approval_mode, ApprovalMode::OnRequest);
     }
 
     #[test]
@@ -612,9 +614,9 @@ mod tests {
     }
 
     #[test]
-    fn adapter_executes_command_request() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        let adapter = KernelProtocolAdapter::new(&kernel);
+    fn adapter_executes_command_request() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let adapter = RuntimeProtocolAdapter::new(&runtime);
         let mut request = ExecCommandRequest::new(
             CommandRequest::new(
                 "session-1",
@@ -646,9 +648,9 @@ mod tests {
     }
 
     #[test]
-    fn adapter_lists_and_gets_work_orders() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        let adapter = KernelProtocolAdapter::new(&kernel);
+    fn adapter_lists_and_gets_work_orders() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let adapter = RuntimeProtocolAdapter::new(&runtime);
         let mut request =
             ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
         request.approval_mode = ApprovalMode::Never;
@@ -666,9 +668,9 @@ mod tests {
     }
 
     #[test]
-    fn adapter_returns_kernel_snapshot() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        let adapter = KernelProtocolAdapter::new(&kernel);
+    fn adapter_returns_runtime_snapshot() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let adapter = RuntimeProtocolAdapter::new(&runtime);
         let mut request =
             ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
         request.approval_mode = ApprovalMode::Never;
@@ -684,17 +686,17 @@ mod tests {
     }
 
     #[test]
-    fn adapter_exports_and_replaces_store_snapshot() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        let adapter = KernelProtocolAdapter::new(&kernel);
+    fn adapter_exports_and_replaces_store_snapshot() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let adapter = RuntimeProtocolAdapter::new(&runtime);
         let mut request =
             ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
         request.approval_mode = ApprovalMode::Never;
         let created = adapter.exec_command(request)?;
 
         let exported = adapter.work_order_store_snapshot()?;
-        let restored = Kernel::default_local()?;
-        let restored_adapter = KernelProtocolAdapter::new(&restored);
+        let restored = AgentExecutionRuntime::default_local()?;
+        let restored_adapter = RuntimeProtocolAdapter::new(&restored);
         let ack =
             restored_adapter.replace_work_order_store_snapshot(WorkOrderStoreSnapshotRequest {
                 snapshot: exported.snapshot,
@@ -709,23 +711,23 @@ mod tests {
     }
 
     #[test]
-    fn adapter_returns_process_audit_records() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        let pending = kernel
+    fn adapter_returns_process_audit_records() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let pending = runtime
             .store()
             .create(command(), PermissionProfileSnapshot::read_only())?;
-        kernel.store().start(&pending.id)?;
+        runtime.store().start(&pending.id)?;
         let process_id = ProcessId("proc-protocol".to_string());
-        kernel.store().record_output_delta(
+        runtime.store().record_output_delta(
             &pending.id,
             process_id.clone(),
             aer_events::OutputStream::Stdout,
             "protocol-output",
         )?;
-        kernel
+        runtime
             .store()
             .finish_running_process(&pending.id, process_id, 0)?;
-        let adapter = KernelProtocolAdapter::new(&kernel);
+        let adapter = RuntimeProtocolAdapter::new(&runtime);
 
         let scoped = adapter.work_order_process_records(WorkOrderIdRequest {
             work_order_id: pending.id,
@@ -743,15 +745,15 @@ mod tests {
     }
 
     #[test]
-    fn adapter_resolves_approval_request() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        let pending = kernel
+    fn adapter_resolves_approval_request() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let pending = runtime
             .store()
             .create(command(), PermissionProfileSnapshot::read_only())?;
-        kernel
+        runtime
             .store()
             .request_approval(&pending.id, "approval required")?;
-        let adapter = KernelProtocolAdapter::new(&kernel);
+        let adapter = RuntimeProtocolAdapter::new(&runtime);
 
         let before = adapter.approval_records(WorkOrderIdRequest {
             work_order_id: pending.id.clone(),
@@ -778,8 +780,8 @@ mod tests {
 
     #[test]
     fn adapter_runs_approved_command() -> Result<(), Box<dyn std::error::Error>> {
-        let kernel = Kernel::default_local()?;
-        let pending = kernel.store().create_with_sandbox_permissions(
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let pending = runtime.store().create_with_sandbox_permissions(
             CommandRequest::new(
                 "session-1",
                 AbsolutePathBuf::try_from(
@@ -796,10 +798,10 @@ mod tests {
             PermissionProfileSnapshot::read_only(),
             codex_protocol::models::SandboxPermissions::UseDefault,
         )?;
-        kernel
+        runtime
             .store()
             .request_approval(&pending.id, "approval required")?;
-        let adapter = KernelProtocolAdapter::new(&kernel);
+        let adapter = RuntimeProtocolAdapter::new(&runtime);
         adapter.resolve_approval(ResolveApprovalRequest {
             work_order_id: pending.id.clone(),
             decision: ApprovalDecision::Approved,
@@ -822,8 +824,8 @@ mod tests {
 
     #[test]
     fn adapter_runs_approved_process() -> Result<(), Box<dyn std::error::Error>> {
-        let kernel = Kernel::default_local()?;
-        let pending = kernel.store().create_with_sandbox_permissions(
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let pending = runtime.store().create_with_sandbox_permissions(
             CommandRequest::new(
                 "session-1",
                 AbsolutePathBuf::try_from(
@@ -836,10 +838,10 @@ mod tests {
             PermissionProfileSnapshot::read_only(),
             codex_protocol::models::SandboxPermissions::UseDefault,
         )?;
-        kernel
+        runtime
             .store()
             .request_approval(&pending.id, "approval required")?;
-        let adapter = KernelProtocolAdapter::new(&kernel);
+        let adapter = RuntimeProtocolAdapter::new(&runtime);
         adapter.resolve_approval(ResolveApprovalRequest {
             work_order_id: pending.id.clone(),
             decision: ApprovalDecision::Approved,

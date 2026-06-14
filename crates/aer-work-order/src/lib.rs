@@ -4,10 +4,10 @@ use std::sync::Mutex;
 
 use aer_events::ApprovalDecision;
 use aer_events::EventId;
-use aer_events::KernelEvent;
-use aer_events::KernelEventPayload;
 use aer_events::OutputStream;
 use aer_events::ProcessId;
+use aer_events::RuntimeEvent;
+use aer_events::RuntimeEventPayload;
 pub use aer_events::WorkOrderId;
 use aer_events::unix_timestamp_ms;
 use codex_protocol::models::ActivePermissionProfile;
@@ -139,7 +139,7 @@ pub struct ProcessAuditRecord {
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WorkOrderAuditTrail {
     pub work_order: WorkOrder,
-    pub events: Vec<KernelEvent>,
+    pub events: Vec<RuntimeEvent>,
     pub approvals: Vec<ApprovalRecord>,
 }
 
@@ -172,7 +172,7 @@ struct StoreState {
     next_work_order: u64,
     next_event: u64,
     work_orders: BTreeMap<String, WorkOrder>,
-    events: BTreeMap<String, Vec<KernelEvent>>,
+    events: BTreeMap<String, Vec<RuntimeEvent>>,
     approvals: BTreeMap<String, Vec<ApprovalRecord>>,
 }
 
@@ -230,7 +230,7 @@ impl InMemoryWorkOrderStore {
         Self::push_event_locked(
             &mut state,
             &id,
-            KernelEventPayload::Begin {
+            RuntimeEventPayload::Begin {
                 status: WorkOrderStatus::Created.as_str().to_string(),
             },
         );
@@ -257,7 +257,7 @@ impl InMemoryWorkOrderStore {
         Ok(state.work_orders.values().cloned().collect())
     }
 
-    pub fn events(&self, id: &WorkOrderId) -> Result<Vec<KernelEvent>, WorkOrderError> {
+    pub fn events(&self, id: &WorkOrderId) -> Result<Vec<RuntimeEvent>, WorkOrderError> {
         let state = self
             .state
             .lock()
@@ -405,7 +405,7 @@ impl InMemoryWorkOrderStore {
         self.transition(
             id,
             WorkOrderStatus::AwaitingApproval,
-            KernelEventPayload::ApprovalRequested {
+            RuntimeEventPayload::ApprovalRequested {
                 reason: reason.into(),
             },
         )
@@ -456,20 +456,20 @@ impl InMemoryWorkOrderStore {
         Self::push_event_locked(
             &mut state,
             id,
-            KernelEventPayload::ApprovalResolved { decision, reason },
+            RuntimeEventPayload::ApprovalResolved { decision, reason },
         );
         if target == WorkOrderStatus::Denied {
             Self::push_event_locked(
                 &mut state,
                 id,
-                KernelEventPayload::Denied {
+                RuntimeEventPayload::Denied {
                     reason: "approval denied".to_string(),
                 },
             );
             Self::push_event_locked(
                 &mut state,
                 id,
-                KernelEventPayload::End {
+                RuntimeEventPayload::End {
                     status: target.as_str().to_string(),
                     message: Some("approval denied".to_string()),
                 },
@@ -482,7 +482,7 @@ impl InMemoryWorkOrderStore {
         self.transition(
             id,
             WorkOrderStatus::Running,
-            KernelEventPayload::StatusChanged {
+            RuntimeEventPayload::StatusChanged {
                 status: WorkOrderStatus::Running.as_str().to_string(),
             },
         )
@@ -504,7 +504,7 @@ impl InMemoryWorkOrderStore {
         Self::push_event_locked(
             &mut store_state,
             id,
-            KernelEventPayload::ProcessState {
+            RuntimeEventPayload::ProcessState {
                 process_id,
                 state: state.into(),
             },
@@ -529,7 +529,7 @@ impl InMemoryWorkOrderStore {
         Self::push_event_locked(
             &mut store_state,
             id,
-            KernelEventPayload::OutputDelta {
+            RuntimeEventPayload::OutputDelta {
                 process_id,
                 stream,
                 text: text.into(),
@@ -565,7 +565,7 @@ impl InMemoryWorkOrderStore {
         Self::push_event_locked(
             &mut state,
             id,
-            KernelEventPayload::ProcessState {
+            RuntimeEventPayload::ProcessState {
                 process_id,
                 state: format!("exited:{exit_code}"),
             },
@@ -573,7 +573,7 @@ impl InMemoryWorkOrderStore {
         Self::push_event_locked(
             &mut state,
             id,
-            KernelEventPayload::End {
+            RuntimeEventPayload::End {
                 status: target.as_str().to_string(),
                 message: Some(format!("process exited with code {exit_code}")),
             },
@@ -589,7 +589,7 @@ impl InMemoryWorkOrderStore {
         self.transition(
             id,
             WorkOrderStatus::Completed,
-            KernelEventPayload::End {
+            RuntimeEventPayload::End {
                 status: WorkOrderStatus::Completed.as_str().to_string(),
                 message,
             },
@@ -604,7 +604,7 @@ impl InMemoryWorkOrderStore {
         self.transition(
             id,
             WorkOrderStatus::Failed,
-            KernelEventPayload::End {
+            RuntimeEventPayload::End {
                 status: WorkOrderStatus::Failed.as_str().to_string(),
                 message,
             },
@@ -620,14 +620,14 @@ impl InMemoryWorkOrderStore {
         Self::push_event_locked(
             &mut state,
             id,
-            KernelEventPayload::Denied {
+            RuntimeEventPayload::Denied {
                 reason: reason.clone(),
             },
         );
         Self::push_event_locked(
             &mut state,
             id,
-            KernelEventPayload::End {
+            RuntimeEventPayload::End {
                 status: WorkOrderStatus::Denied.as_str().to_string(),
                 message: Some(reason),
             },
@@ -643,7 +643,7 @@ impl InMemoryWorkOrderStore {
         self.transition(
             id,
             WorkOrderStatus::Cancelled,
-            KernelEventPayload::Cancelled { reason },
+            RuntimeEventPayload::Cancelled { reason },
         )
     }
 
@@ -651,7 +651,7 @@ impl InMemoryWorkOrderStore {
         &self,
         id: &WorkOrderId,
         to: WorkOrderStatus,
-        payload: KernelEventPayload,
+        payload: RuntimeEventPayload,
     ) -> Result<WorkOrder, WorkOrderError> {
         let mut state = self
             .state
@@ -678,10 +678,10 @@ impl InMemoryWorkOrderStore {
         Ok(work_order.clone())
     }
 
-    fn push_event_locked(state: &mut StoreState, id: &WorkOrderId, payload: KernelEventPayload) {
+    fn push_event_locked(state: &mut StoreState, id: &WorkOrderId, payload: RuntimeEventPayload) {
         state.next_event += 1;
         let sequence = state.next_event;
-        let event = KernelEvent {
+        let event = RuntimeEvent {
             id: EventId(format!("evt-{sequence}")),
             sequence,
             timestamp_ms: unix_timestamp_ms(),
@@ -698,12 +698,12 @@ fn parse_prefixed_u64(value: &str, prefix: &str) -> Option<u64> {
 
 fn process_records_from_events(
     id: &WorkOrderId,
-    events: &[KernelEvent],
+    events: &[RuntimeEvent],
 ) -> Vec<ProcessAuditRecord> {
     let mut records = BTreeMap::<String, ProcessAuditRecord>::new();
     for event in events {
         match &event.payload {
-            KernelEventPayload::ProcessState { process_id, state } => {
+            RuntimeEventPayload::ProcessState { process_id, state } => {
                 let record =
                     records
                         .entry(process_id.0.clone())
@@ -722,7 +722,7 @@ fn process_records_from_events(
                     .and_then(|exit_code| exit_code.parse().ok())
                     .or(record.exit_code);
             }
-            KernelEventPayload::OutputDelta {
+            RuntimeEventPayload::OutputDelta {
                 process_id,
                 stream,
                 text,
@@ -804,7 +804,7 @@ impl WorkOrderStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aer_events::KernelEventPayload;
+    use aer_events::RuntimeEventPayload;
     use codex_utils_absolute_path::AbsolutePathBuf;
 
     fn request() -> Result<CommandRequest, Box<dyn std::error::Error>> {
@@ -829,7 +829,7 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert!(matches!(
             events[0].payload,
-            KernelEventPayload::Begin { .. }
+            RuntimeEventPayload::Begin { .. }
         ));
         Ok(())
     }
@@ -853,11 +853,11 @@ mod tests {
         assert_eq!(events.len(), 3);
         assert!(matches!(
             events[1].payload,
-            KernelEventPayload::ApprovalRequested { .. }
+            RuntimeEventPayload::ApprovalRequested { .. }
         ));
         assert!(matches!(
             events[2].payload,
-            KernelEventPayload::ApprovalResolved { .. }
+            RuntimeEventPayload::ApprovalResolved { .. }
         ));
         Ok(())
     }
@@ -882,12 +882,12 @@ mod tests {
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event.payload, KernelEventPayload::OutputDelta { .. }))
+                .any(|event| matches!(event.payload, RuntimeEventPayload::OutputDelta { .. }))
         );
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
+                .any(|event| matches!(event.payload, RuntimeEventPayload::End { .. }))
         );
         Ok(())
     }
@@ -1036,7 +1036,7 @@ mod tests {
         let events = store.events(&work_order.id)?;
         assert!(matches!(
             events.last().map(|event| &event.payload),
-            Some(KernelEventPayload::End { .. })
+            Some(RuntimeEventPayload::End { .. })
         ));
         Ok(())
     }

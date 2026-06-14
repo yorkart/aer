@@ -11,17 +11,17 @@ pub struct WorkOrderId(pub String);
 pub struct ProcessId(pub String);
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
-pub struct KernelEvent {
+pub struct RuntimeEvent {
     pub id: EventId,
     pub sequence: u64,
     pub timestamp_ms: u128,
     pub work_order_id: Option<WorkOrderId>,
-    pub payload: KernelEventPayload,
+    pub payload: RuntimeEventPayload,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum KernelEventPayload {
+pub enum RuntimeEventPayload {
     Begin {
         status: String,
     },

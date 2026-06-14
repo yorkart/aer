@@ -9,8 +9,8 @@ pub use codex_protocol as permission_profile;
 use std::sync::Arc;
 
 use aer_events::ApprovalDecision;
-use aer_events::KernelEvent;
 use aer_events::ProcessId;
+use aer_events::RuntimeEvent;
 use aer_events::WorkOrderId;
 use aer_exec_policy::ApprovalMode;
 use aer_exec_policy::PolicyAssessment;
@@ -50,13 +50,13 @@ use serde::Serialize;
 use thiserror::Error;
 
 #[derive(Debug, Clone)]
-pub struct KernelConfig {
+pub struct RuntimeConfig {
     pub policy: Policy,
     pub process: LocalProcessRuntimeConfig,
     pub network_proxy: Option<Arc<NetworkProxy>>,
 }
 
-impl Default for KernelConfig {
+impl Default for RuntimeConfig {
     fn default() -> Self {
         Self {
             policy: Policy::empty(),
@@ -67,14 +67,14 @@ impl Default for KernelConfig {
 }
 
 #[derive(Debug, Clone)]
-pub struct Kernel {
+pub struct AgentExecutionRuntime {
     store: InMemoryWorkOrderStore,
     orchestrator: ExecutionOrchestrator<LocalProcessRuntime>,
     process_manager: LocalProcessManager,
 }
 
-impl Kernel {
-    pub fn new(config: KernelConfig) -> Result<Self, KernelError> {
+impl AgentExecutionRuntime {
+    pub fn new(config: RuntimeConfig) -> Result<Self, RuntimeError> {
         let store = InMemoryWorkOrderStore::default();
         let runtime = LocalProcessRuntime::new_with_network_proxy(
             config.process.clone(),
@@ -93,8 +93,8 @@ impl Kernel {
         })
     }
 
-    pub fn default_local() -> Result<Self, KernelError> {
-        Self::new(KernelConfig::default())
+    pub fn default_local() -> Result<Self, RuntimeError> {
+        Self::new(RuntimeConfig::default())
     }
 
     pub fn store(&self) -> &InMemoryWorkOrderStore {
@@ -104,21 +104,21 @@ impl Kernel {
     pub fn exec_command(
         &self,
         request: ExecutionRequest,
-    ) -> Result<ExecutionSubmission, KernelError> {
+    ) -> Result<ExecutionSubmission, RuntimeError> {
         Ok(self.orchestrator.submit(request)?)
     }
 
     pub fn run_approved_command(
         &self,
         id: &WorkOrderId,
-    ) -> Result<ExecutionSubmission, KernelError> {
+    ) -> Result<ExecutionSubmission, RuntimeError> {
         Ok(self.orchestrator.run_approved(id)?)
     }
 
     pub fn spawn_process(
         &self,
         request: BackgroundSpawnRequest,
-    ) -> Result<BackgroundSpawnSubmission, KernelError> {
+    ) -> Result<BackgroundSpawnSubmission, RuntimeError> {
         let work_order = self.store.create_with_sandbox_permissions(
             request.command,
             request.permission_snapshot.clone(),
@@ -187,7 +187,7 @@ impl Kernel {
         &self,
         id: &WorkOrderId,
         options: SpawnBackgroundOptions,
-    ) -> Result<BackgroundSpawnSubmission, KernelError> {
+    ) -> Result<BackgroundSpawnSubmission, RuntimeError> {
         let work_order = self.store.get(id)?;
         let assessment = PolicyAssessment {
             decision: PolicyAssessmentDecision::Allow,
@@ -219,41 +219,41 @@ impl Kernel {
         })
     }
 
-    pub fn list_work_orders(&self) -> Result<Vec<WorkOrder>, KernelError> {
+    pub fn list_work_orders(&self) -> Result<Vec<WorkOrder>, RuntimeError> {
         Ok(self.store.list()?)
     }
 
-    pub fn get_work_order(&self, id: &WorkOrderId) -> Result<WorkOrder, KernelError> {
+    pub fn get_work_order(&self, id: &WorkOrderId) -> Result<WorkOrder, RuntimeError> {
         Ok(self.store.get(id)?)
     }
 
-    pub fn work_order_events(&self, id: &WorkOrderId) -> Result<Vec<KernelEvent>, KernelError> {
+    pub fn work_order_events(&self, id: &WorkOrderId) -> Result<Vec<RuntimeEvent>, RuntimeError> {
         Ok(self.store.events(id)?)
     }
 
-    pub fn work_order_store_snapshot(&self) -> Result<WorkOrderStoreSnapshot, KernelError> {
+    pub fn work_order_store_snapshot(&self) -> Result<WorkOrderStoreSnapshot, RuntimeError> {
         Ok(self.store.snapshot()?)
     }
 
     pub fn replace_work_order_store_snapshot(
         &self,
         snapshot: WorkOrderStoreSnapshot,
-    ) -> Result<(), KernelError> {
+    ) -> Result<(), RuntimeError> {
         Ok(self.store.replace_with_snapshot(snapshot)?)
     }
 
-    pub fn approval_records(&self, id: &WorkOrderId) -> Result<Vec<ApprovalRecord>, KernelError> {
+    pub fn approval_records(&self, id: &WorkOrderId) -> Result<Vec<ApprovalRecord>, RuntimeError> {
         Ok(self.store.approval_records(id)?)
     }
 
     pub fn work_order_process_records(
         &self,
         id: &WorkOrderId,
-    ) -> Result<Vec<ProcessAuditRecord>, KernelError> {
+    ) -> Result<Vec<ProcessAuditRecord>, RuntimeError> {
         Ok(self.store.process_records(id)?)
     }
 
-    pub fn list_process_records(&self) -> Result<Vec<ProcessAuditRecord>, KernelError> {
+    pub fn list_process_records(&self) -> Result<Vec<ProcessAuditRecord>, RuntimeError> {
         Ok(self.store.list_process_records()?)
     }
 
@@ -262,15 +262,15 @@ impl Kernel {
         id: &WorkOrderId,
         decision: ApprovalDecision,
         reason: Option<String>,
-    ) -> Result<WorkOrder, KernelError> {
+    ) -> Result<WorkOrder, RuntimeError> {
         Ok(self.store.resolve_approval(id, decision, reason)?)
     }
 
-    pub fn list_processes(&self) -> Result<Vec<ManagedProcessSnapshot>, KernelError> {
+    pub fn list_processes(&self) -> Result<Vec<ManagedProcessSnapshot>, RuntimeError> {
         Ok(self.process_manager.list()?)
     }
 
-    pub fn list_background_terminals(&self) -> Result<Vec<BackgroundTerminalInfo>, KernelError> {
+    pub fn list_background_terminals(&self) -> Result<Vec<BackgroundTerminalInfo>, RuntimeError> {
         Ok(self
             .process_manager
             .list()?
@@ -280,31 +280,40 @@ impl Kernel {
             .collect())
     }
 
-    pub fn get_process(&self, id: &ProcessId) -> Result<ManagedProcessSnapshot, KernelError> {
+    pub fn get_process(&self, id: &ProcessId) -> Result<ManagedProcessSnapshot, RuntimeError> {
         Ok(self.process_manager.get(id)?)
     }
 
-    pub fn read_process_output(&self, id: &ProcessId) -> Result<ManagedProcessOutput, KernelError> {
+    pub fn read_process_output(
+        &self,
+        id: &ProcessId,
+    ) -> Result<ManagedProcessOutput, RuntimeError> {
         Ok(self.process_manager.read_output(id)?)
     }
 
-    pub fn write_stdin(&self, id: &ProcessId, bytes: Vec<u8>) -> Result<(), KernelError> {
+    pub fn write_stdin(&self, id: &ProcessId, bytes: Vec<u8>) -> Result<(), RuntimeError> {
         Ok(self.process_manager.write_stdin(id, bytes)?)
     }
 
-    pub fn close_stdin(&self, id: &ProcessId) -> Result<(), KernelError> {
+    pub fn close_stdin(&self, id: &ProcessId) -> Result<(), RuntimeError> {
         Ok(self.process_manager.close_stdin(id)?)
     }
 
-    pub fn resize(&self, id: &ProcessId, size: TerminalSize) -> Result<(), KernelError> {
+    pub fn resize(&self, id: &ProcessId, size: TerminalSize) -> Result<(), RuntimeError> {
         Ok(self.process_manager.resize(id, size)?)
     }
 
-    pub fn interrupt_process(&self, id: &ProcessId) -> Result<ManagedProcessSnapshot, KernelError> {
+    pub fn interrupt_process(
+        &self,
+        id: &ProcessId,
+    ) -> Result<ManagedProcessSnapshot, RuntimeError> {
         Ok(self.process_manager.interrupt(id)?)
     }
 
-    pub fn terminate_process(&self, id: &ProcessId) -> Result<ManagedProcessSnapshot, KernelError> {
+    pub fn terminate_process(
+        &self,
+        id: &ProcessId,
+    ) -> Result<ManagedProcessSnapshot, RuntimeError> {
         let snapshot = self.process_manager.terminate(id)?;
         let _ = self.store.cancel(
             &snapshot.work_order_id,
@@ -397,7 +406,7 @@ impl From<ManagedProcessSnapshot> for BackgroundTerminalInfo {
 }
 
 #[derive(Debug, Error)]
-pub enum KernelError {
+pub enum RuntimeError {
     #[error(transparent)]
     Execution(#[from] ExecutionOrchestratorError),
     #[error(transparent)]
@@ -408,8 +417,8 @@ pub enum KernelError {
 
 pub mod prelude {
     pub use aer_events::ApprovalDecision;
-    pub use aer_events::KernelEvent;
     pub use aer_events::ProcessId;
+    pub use aer_events::RuntimeEvent;
     pub use aer_events::WorkOrderId;
     pub use aer_exec_policy::ApprovalMode;
     pub use aer_exec_policy::PolicyAssessment;
@@ -442,18 +451,18 @@ pub mod prelude {
     pub use aer_work_order::WorkOrderStoreSnapshot;
     pub use codex_protocol::models::SandboxPermissions;
 
+    pub use crate::AgentExecutionRuntime;
     pub use crate::BackgroundSpawnRequest;
     pub use crate::BackgroundSpawnSubmission;
     pub use crate::BackgroundTerminalInfo;
-    pub use crate::Kernel;
-    pub use crate::KernelConfig;
-    pub use crate::KernelError;
+    pub use crate::RuntimeConfig;
+    pub use crate::RuntimeError;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aer_events::KernelEventPayload;
+    use aer_events::RuntimeEventPayload;
     use aer_process_runtime::ManagedProcessMode;
     use aer_work_order::ExecutionMode;
     use aer_work_order::WorkOrderStatus;
@@ -461,7 +470,7 @@ mod tests {
     use codex_utils_absolute_path::AbsolutePathBuf;
     use std::time::Duration;
 
-    fn command(argv: &[&str], mode: ExecutionMode) -> Result<CommandRequest, KernelError> {
+    fn command(argv: &[&str], mode: ExecutionMode) -> Result<CommandRequest, RuntimeError> {
         Ok(CommandRequest::new(
             "session-1",
             AbsolutePathBuf::try_from(std::env::current_dir().expect("current dir is available"))
@@ -472,11 +481,11 @@ mod tests {
     }
 
     #[test]
-    fn kernel_exec_command_runs_local_process() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        let submission = kernel.exec_command(ExecutionRequest {
+    fn runtime_exec_command_runs_local_process() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let submission = runtime.exec_command(ExecutionRequest {
             command: command(
-                &["/bin/sh", "-c", "printf kernel-facade"],
+                &["/bin/sh", "-c", "printf runtime-facade"],
                 ExecutionMode::NonInteractive,
             )?,
             permission_snapshot: PermissionProfileSnapshot::read_only(),
@@ -494,15 +503,15 @@ mod tests {
                 .runtime
                 .as_ref()
                 .map(|runtime| runtime.stdout.as_str()),
-            Some("kernel-facade")
+            Some("runtime-facade")
         );
         Ok(())
     }
 
     #[test]
-    fn kernel_manages_background_pty_process() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        let submission = kernel.spawn_process(
+    fn runtime_manages_background_pty_process() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let submission = runtime.spawn_process(
             BackgroundSpawnRequest::new(
                 command(&["/bin/sh"], ExecutionMode::Interactive)?,
                 PermissionProfileSnapshot::read_only(),
@@ -515,19 +524,19 @@ mod tests {
         )?;
         let process = submission.process.expect("process starts");
 
-        kernel.resize(
+        runtime.resize(
             &process.id,
             TerminalSize {
                 rows: 30,
                 cols: 100,
             },
         )?;
-        kernel.write_stdin(&process.id, b"printf pty-facade\\n\nexit\n".to_vec())?;
+        runtime.write_stdin(&process.id, b"printf pty-facade\\n\nexit\n".to_vec())?;
 
         let mut output = String::new();
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(50));
-            output = kernel.read_process_output(&process.id)?.stdout;
+            output = runtime.read_process_output(&process.id)?.stdout;
             if output.contains("pty-facade") {
                 break;
             }
@@ -537,9 +546,9 @@ mod tests {
     }
 
     #[test]
-    fn kernel_records_background_process_output_events() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        let submission = kernel.spawn_process(
+    fn runtime_records_background_process_output_events() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let submission = runtime.spawn_process(
             BackgroundSpawnRequest::new(
                 command(
                     &["/bin/sh", "-c", "printf event-facade"],
@@ -554,11 +563,11 @@ mod tests {
         let mut events = Vec::new();
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(50));
-            events = kernel.work_order_events(&work_order_id)?;
+            events = runtime.work_order_events(&work_order_id)?;
             if events.iter().any(|event| {
                 matches!(
                     &event.payload,
-                    KernelEventPayload::OutputDelta { text, .. }
+                    RuntimeEventPayload::OutputDelta { text, .. }
                         if text.contains("event-facade")
                 )
             }) {
@@ -569,22 +578,22 @@ mod tests {
         assert!(events.iter().any(|event| {
             matches!(
                 &event.payload,
-                KernelEventPayload::OutputDelta { text, .. }
+                RuntimeEventPayload::OutputDelta { text, .. }
                     if text.contains("event-facade")
             )
         }));
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
+                .any(|event| matches!(event.payload, RuntimeEventPayload::End { .. }))
         );
         Ok(())
     }
 
     #[test]
-    fn kernel_lists_process_audit_records() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        let submission = kernel.spawn_process(
+    fn runtime_lists_process_audit_records() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let submission = runtime.spawn_process(
             BackgroundSpawnRequest::new(
                 command(
                     &["/bin/sh", "-c", "printf audit-record"],
@@ -599,7 +608,7 @@ mod tests {
         let mut records = Vec::new();
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(50));
-            records = kernel.work_order_process_records(&work_order_id)?;
+            records = runtime.work_order_process_records(&work_order_id)?;
             if records
                 .iter()
                 .any(|record| record.stdout.contains("audit-record"))
@@ -610,14 +619,14 @@ mod tests {
 
         assert_eq!(records.len(), 1);
         assert!(records[0].stdout.contains("audit-record"));
-        assert_eq!(kernel.list_process_records()?.len(), 1);
+        assert_eq!(runtime.list_process_records()?.len(), 1);
         Ok(())
     }
 
     #[test]
-    fn kernel_interrupts_background_process() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        let submission = kernel.spawn_process(
+    fn runtime_interrupts_background_process() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let submission = runtime.spawn_process(
             BackgroundSpawnRequest::new(
                 command(
                     &["/bin/sh", "-c", "while true; do sleep 1; done"],
@@ -630,15 +639,15 @@ mod tests {
         let process = submission.process.expect("process starts");
         let work_order_id = submission.work_order.id;
 
-        kernel.interrupt_process(&process.id)?;
+        runtime.interrupt_process(&process.id)?;
 
         let mut events = Vec::new();
         for _ in 0..50 {
             std::thread::sleep(Duration::from_millis(50));
-            events = kernel.work_order_events(&work_order_id)?;
+            events = runtime.work_order_events(&work_order_id)?;
             if events
                 .iter()
-                .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
+                .any(|event| matches!(event.payload, RuntimeEventPayload::End { .. }))
             {
                 break;
             }
@@ -647,22 +656,22 @@ mod tests {
         assert!(events.iter().any(|event| {
             matches!(
                 &event.payload,
-                KernelEventPayload::ProcessState { state, .. } if state == "interrupted"
+                RuntimeEventPayload::ProcessState { state, .. } if state == "interrupted"
             )
         }));
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
+                .any(|event| matches!(event.payload, RuntimeEventPayload::End { .. }))
         );
         Ok(())
     }
 
     #[test]
-    fn kernel_lists_running_background_terminals() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        assert!(kernel.list_background_terminals()?.is_empty());
-        let submission = kernel.spawn_process(
+    fn runtime_lists_running_background_terminals() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        assert!(runtime.list_background_terminals()?.is_empty());
+        let submission = runtime.spawn_process(
             BackgroundSpawnRequest::new(
                 command(&["/bin/cat"], ExecutionMode::Interactive)?,
                 PermissionProfileSnapshot::read_only(),
@@ -671,22 +680,22 @@ mod tests {
         )?;
         let process = submission.process.expect("process starts");
 
-        let terminals = kernel.list_background_terminals()?;
+        let terminals = runtime.list_background_terminals()?;
         assert_eq!(terminals.len(), 1);
         assert_eq!(terminals[0].process_id, process.id);
         assert_eq!(terminals[0].work_order_id, submission.work_order.id);
         assert_eq!(terminals[0].argv, ["/bin/cat"]);
 
-        kernel.terminate_process(&process.id)?;
-        assert!(kernel.list_background_terminals()?.is_empty());
+        runtime.terminate_process(&process.id)?;
+        assert!(runtime.list_background_terminals()?.is_empty());
         Ok(())
     }
 
     #[test]
-    fn kernel_marks_work_order_failed_when_background_spawn_fails() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
+    fn runtime_marks_work_order_failed_when_background_spawn_fails() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
 
-        let error = kernel
+        let error = runtime
             .spawn_process(
                 BackgroundSpawnRequest::new(
                     command(
@@ -699,32 +708,32 @@ mod tests {
             )
             .unwrap_err();
 
-        assert!(matches!(error, KernelError::Process(_)));
-        let work_orders = kernel.list_work_orders()?;
+        assert!(matches!(error, RuntimeError::Process(_)));
+        let work_orders = runtime.list_work_orders()?;
         assert_eq!(work_orders.len(), 1);
         assert_eq!(work_orders[0].status, WorkOrderStatus::Failed);
-        let events = kernel.work_order_events(&work_orders[0].id)?;
+        let events = runtime.work_order_events(&work_orders[0].id)?;
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
+                .any(|event| matches!(event.payload, RuntimeEventPayload::End { .. }))
         );
         Ok(())
     }
 
     #[test]
-    fn kernel_resolves_approval_and_records_decision() -> Result<(), Box<dyn std::error::Error>> {
+    fn runtime_resolves_approval_and_records_decision() -> Result<(), Box<dyn std::error::Error>> {
         let mut parser = PolicyParser::new();
         parser.parse(
             "test.rules",
             r#"prefix_rule(pattern = ["/bin/echo"], decision = "prompt")"#,
         )?;
-        let kernel = Kernel::new(KernelConfig {
+        let runtime = AgentExecutionRuntime::new(RuntimeConfig {
             policy: parser.build(),
             process: LocalProcessRuntimeConfig::default(),
             network_proxy: None,
         })?;
-        let submission = kernel.exec_command(ExecutionRequest {
+        let submission = runtime.exec_command(ExecutionRequest {
             command: command(&["/bin/echo", "approval"], ExecutionMode::NonInteractive)?,
             permission_snapshot: PermissionProfileSnapshot::read_only(),
             approval_mode: ApprovalMode::OnRequest,
@@ -735,21 +744,21 @@ mod tests {
             submission.work_order.status,
             WorkOrderStatus::AwaitingApproval
         );
-        let approved = kernel.resolve_approval(
+        let approved = runtime.resolve_approval(
             &submission.work_order.id,
             ApprovalDecision::Approved,
             Some("allowed for test".to_string()),
         )?;
 
         assert_eq!(approved.status, WorkOrderStatus::Approved);
-        let records = kernel.approval_records(&submission.work_order.id)?;
+        let records = runtime.approval_records(&submission.work_order.id)?;
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].decision, ApprovalDecision::Approved);
-        let events = kernel.work_order_events(&submission.work_order.id)?;
+        let events = runtime.work_order_events(&submission.work_order.id)?;
         assert!(events.iter().any(|event| {
             matches!(
                 event.payload,
-                KernelEventPayload::ApprovalResolved {
+                RuntimeEventPayload::ApprovalResolved {
                     decision: ApprovalDecision::Approved,
                     ..
                 }
@@ -759,18 +768,18 @@ mod tests {
     }
 
     #[test]
-    fn kernel_runs_approved_command() -> Result<(), Box<dyn std::error::Error>> {
+    fn runtime_runs_approved_command() -> Result<(), Box<dyn std::error::Error>> {
         let mut parser = PolicyParser::new();
         parser.parse(
             "test.rules",
             r#"prefix_rule(pattern = ["/bin/echo"], decision = "prompt")"#,
         )?;
-        let kernel = Kernel::new(KernelConfig {
+        let runtime = AgentExecutionRuntime::new(RuntimeConfig {
             policy: parser.build(),
             process: LocalProcessRuntimeConfig::default(),
             network_proxy: None,
         })?;
-        let submission = kernel.exec_command(ExecutionRequest {
+        let submission = runtime.exec_command(ExecutionRequest {
             command: command(
                 &["/bin/echo", "approved-run"],
                 ExecutionMode::NonInteractive,
@@ -779,13 +788,13 @@ mod tests {
             approval_mode: ApprovalMode::OnRequest,
             sandbox_permissions: SandboxPermissions::UseDefault,
         })?;
-        kernel.resolve_approval(
+        runtime.resolve_approval(
             &submission.work_order.id,
             ApprovalDecision::Approved,
             Some("approved for run".to_string()),
         )?;
 
-        let completed = kernel.run_approved_command(&submission.work_order.id)?;
+        let completed = runtime.run_approved_command(&submission.work_order.id)?;
 
         assert_eq!(completed.work_order.status, WorkOrderStatus::Completed);
         assert_eq!(
@@ -799,9 +808,9 @@ mod tests {
     }
 
     #[test]
-    fn kernel_exports_and_replaces_work_order_store_snapshot() -> Result<(), KernelError> {
-        let kernel = Kernel::default_local()?;
-        let submission = kernel.exec_command(ExecutionRequest {
+    fn runtime_exports_and_replaces_work_order_store_snapshot() -> Result<(), RuntimeError> {
+        let runtime = AgentExecutionRuntime::default_local()?;
+        let submission = runtime.exec_command(ExecutionRequest {
             command: command(
                 &["/bin/sh", "-c", "printf snapshot-facade"],
                 ExecutionMode::NonInteractive,
@@ -810,9 +819,9 @@ mod tests {
             approval_mode: ApprovalMode::Never,
             sandbox_permissions: SandboxPermissions::UseDefault,
         })?;
-        let snapshot = kernel.work_order_store_snapshot()?;
+        let snapshot = runtime.work_order_store_snapshot()?;
 
-        let restored = Kernel::default_local()?;
+        let restored = AgentExecutionRuntime::default_local()?;
         restored.replace_work_order_store_snapshot(snapshot)?;
 
         let work_order = restored.get_work_order(&submission.work_order.id)?;
@@ -821,24 +830,24 @@ mod tests {
         assert!(
             events
                 .iter()
-                .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
+                .any(|event| matches!(event.payload, RuntimeEventPayload::End { .. }))
         );
         Ok(())
     }
 
     #[test]
-    fn kernel_runs_approved_background_process() -> Result<(), Box<dyn std::error::Error>> {
+    fn runtime_runs_approved_background_process() -> Result<(), Box<dyn std::error::Error>> {
         let mut parser = PolicyParser::new();
         parser.parse(
             "test.rules",
             r#"prefix_rule(pattern = ["/bin/echo"], decision = "prompt")"#,
         )?;
-        let kernel = Kernel::new(KernelConfig {
+        let runtime = AgentExecutionRuntime::new(RuntimeConfig {
             policy: parser.build(),
             process: LocalProcessRuntimeConfig::default(),
             network_proxy: None,
         })?;
-        let submission = kernel.spawn_process(
+        let submission = runtime.spawn_process(
             BackgroundSpawnRequest::new(
                 command(
                     &["/bin/echo", "approved-background"],
@@ -849,20 +858,20 @@ mod tests {
             .with_approval_mode(ApprovalMode::OnRequest),
         )?;
         assert!(submission.process.is_none());
-        kernel.resolve_approval(
+        runtime.resolve_approval(
             &submission.work_order.id,
             ApprovalDecision::Approved,
             Some("approved for background run".to_string()),
         )?;
 
-        let started = kernel
+        let started = runtime
             .run_approved_process(&submission.work_order.id, SpawnBackgroundOptions::default())?;
         let process = started.process.expect("approved process starts");
 
         let mut output = String::new();
         for _ in 0..20 {
             std::thread::sleep(Duration::from_millis(50));
-            output = kernel.read_process_output(&process.id)?.stdout;
+            output = runtime.read_process_output(&process.id)?.stdout;
             if output.contains("approved-background") {
                 break;
             }
