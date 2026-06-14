@@ -1319,9 +1319,13 @@ mod tests {
         assert_eq!(manager.list()?.len(), 1);
 
         wait_until(|| {
-            manager
+            let exited = manager
                 .get(&snapshot.id)
-                .is_ok_and(|snapshot| snapshot.status == ManagedProcessStatus::Exited)
+                .is_ok_and(|snapshot| snapshot.status == ManagedProcessStatus::Exited);
+            let output_ready = manager
+                .read_output(&snapshot.id)
+                .is_ok_and(|output| output.stdout == "hello\n");
+            exited && output_ready
         });
         let output = manager.read_output(&snapshot.id)?;
         assert_eq!(output.stdout, "hello\n");
