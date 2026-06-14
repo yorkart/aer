@@ -13,6 +13,7 @@ use aer_events::unix_timestamp_ms;
 use codex_protocol::models::ActivePermissionProfile;
 use codex_protocol::models::AdditionalPermissionProfile;
 use codex_protocol::models::PermissionProfile;
+use codex_protocol::models::SandboxPermissions;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde::Deserialize;
 use serde::Serialize;
@@ -107,6 +108,8 @@ pub struct WorkOrder {
     pub id: WorkOrderId,
     pub request: CommandRequest,
     pub permission_snapshot: PermissionProfileSnapshot,
+    #[serde(default)]
+    pub sandbox_permissions: SandboxPermissions,
     pub status: WorkOrderStatus,
     pub created_at_ms: u128,
     pub updated_at_ms: u128,
@@ -157,6 +160,19 @@ impl InMemoryWorkOrderStore {
         request: CommandRequest,
         permission_snapshot: PermissionProfileSnapshot,
     ) -> Result<WorkOrder, WorkOrderError> {
+        self.create_with_sandbox_permissions(
+            request,
+            permission_snapshot,
+            SandboxPermissions::UseDefault,
+        )
+    }
+
+    pub fn create_with_sandbox_permissions(
+        &self,
+        request: CommandRequest,
+        permission_snapshot: PermissionProfileSnapshot,
+        sandbox_permissions: SandboxPermissions,
+    ) -> Result<WorkOrder, WorkOrderError> {
         if request.argv.is_empty() {
             return Err(WorkOrderError::EmptyCommand);
         }
@@ -172,6 +188,7 @@ impl InMemoryWorkOrderStore {
             id: id.clone(),
             request,
             permission_snapshot,
+            sandbox_permissions,
             status: WorkOrderStatus::Created,
             created_at_ms: now,
             updated_at_ms: now,

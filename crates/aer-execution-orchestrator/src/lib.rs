@@ -8,6 +8,7 @@ use aer_work_order::InMemoryWorkOrderStore;
 use aer_work_order::PermissionProfileSnapshot;
 use aer_work_order::WorkOrder;
 use aer_work_order::WorkOrderError;
+use aer_work_order::WorkOrderId;
 use codex_execpolicy::Policy;
 use codex_protocol::models::SandboxPermissions;
 use serde::Deserialize;
@@ -51,9 +52,11 @@ where
         &self,
         request: ExecutionRequest,
     ) -> Result<ExecutionSubmission, ExecutionOrchestratorError> {
-        let work_order = self
-            .store
-            .create(request.command, request.permission_snapshot.clone())?;
+        let work_order = self.store.create_with_sandbox_permissions(
+            request.command,
+            request.permission_snapshot.clone(),
+            request.sandbox_permissions,
+        )?;
         let assessment = assess_exec_policy(PolicyAssessmentRequest {
             command: &work_order.request.argv,
             policy: &self.policy,
@@ -106,6 +109,38 @@ where
                 })
             }
         }
+    }
+
+    pub fn run_approved(
+        &self,
+        id: &WorkOrderId,
+    ) -> Result<ExecutionSubmission, ExecutionOrchestratorError> {
+        let work_order = self.store.get(id)?;
+        let assessment = PolicyAssessment {
+            decision: PolicyAssessmentDecision::Allow,
+            reason: None,
+            evaluated_commands: vec![work_order.request.argv.clone()],
+            used_complex_parsing: false,
+            bypass_sandbox: false,
+        };
+
+        self.store.start(&work_order.id)?;
+        let runtime = self
+            .runtime
+            .execute(&work_order, &assessment, work_order.sandbox_permissions)
+            .map_err(|source| ExecutionOrchestratorError::Runtime(Box::new(source)))?;
+        let work_order = if runtime.exit_code == 0 {
+            self.store
+                .complete(&work_order.id, runtime.message.clone())?
+        } else {
+            self.store.fail(&work_order.id, runtime.message.clone())?
+        };
+
+        Ok(ExecutionSubmission {
+            work_order,
+            assessment,
+            runtime: Some(runtime),
+        })
     }
 }
 

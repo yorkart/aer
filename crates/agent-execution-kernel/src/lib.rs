@@ -98,13 +98,22 @@ impl Kernel {
         Ok(self.orchestrator.submit(request)?)
     }
 
+    pub fn run_approved_command(
+        &self,
+        id: &WorkOrderId,
+    ) -> Result<ExecutionSubmission, KernelError> {
+        Ok(self.orchestrator.run_approved(id)?)
+    }
+
     pub fn spawn_process(
         &self,
         request: BackgroundSpawnRequest,
     ) -> Result<BackgroundSpawnSubmission, KernelError> {
-        let work_order = self
-            .store
-            .create(request.command, request.permission_snapshot.clone())?;
+        let work_order = self.store.create_with_sandbox_permissions(
+            request.command,
+            request.permission_snapshot.clone(),
+            request.sandbox_permissions,
+        )?;
         let assessment = assess_exec_policy(PolicyAssessmentRequest {
             command: &work_order.request.argv,
             policy: self.orchestrator.policy(),
@@ -605,6 +614,45 @@ mod tests {
                 }
             )
         }));
+        Ok(())
+    }
+
+    #[test]
+    fn kernel_runs_approved_command() -> Result<(), Box<dyn std::error::Error>> {
+        let mut parser = PolicyParser::new();
+        parser.parse(
+            "test.rules",
+            r#"prefix_rule(pattern = ["/bin/echo"], decision = "prompt")"#,
+        )?;
+        let kernel = Kernel::new(KernelConfig {
+            policy: parser.build(),
+            process: LocalProcessRuntimeConfig::default(),
+        })?;
+        let submission = kernel.exec_command(ExecutionRequest {
+            command: command(
+                &["/bin/echo", "approved-run"],
+                ExecutionMode::NonInteractive,
+            )?,
+            permission_snapshot: PermissionProfileSnapshot::read_only(),
+            approval_mode: ApprovalMode::OnRequest,
+            sandbox_permissions: SandboxPermissions::UseDefault,
+        })?;
+        kernel.resolve_approval(
+            &submission.work_order.id,
+            ApprovalDecision::Approved,
+            Some("approved for run".to_string()),
+        )?;
+
+        let completed = kernel.run_approved_command(&submission.work_order.id)?;
+
+        assert_eq!(completed.work_order.status, WorkOrderStatus::Completed);
+        assert_eq!(
+            completed
+                .runtime
+                .as_ref()
+                .map(|runtime| runtime.stdout.as_str()),
+            Some("approved-run\n")
+        );
         Ok(())
     }
 }

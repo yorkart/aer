@@ -257,6 +257,16 @@ impl<'a> KernelProtocolAdapter<'a> {
         Ok(self.kernel.exec_command(request.into())?.into())
     }
 
+    pub fn run_approved_command(
+        &self,
+        request: WorkOrderIdRequest,
+    ) -> Result<ExecCommandResponse, KernelError> {
+        Ok(self
+            .kernel
+            .run_approved_command(&request.work_order_id)?
+            .into())
+    }
+
     pub fn spawn_process(
         &self,
         request: SpawnProcessRequest,
@@ -497,6 +507,50 @@ mod tests {
         );
         assert_eq!(after.records.len(), 1);
         assert_eq!(after.records[0].decision, ApprovalDecision::Denied);
+        Ok(())
+    }
+
+    #[test]
+    fn adapter_runs_approved_command() -> Result<(), Box<dyn std::error::Error>> {
+        let kernel = Kernel::default_local()?;
+        let pending = kernel.store().create_with_sandbox_permissions(
+            CommandRequest::new(
+                "session-1",
+                AbsolutePathBuf::try_from(
+                    std::env::current_dir().expect("current dir is available"),
+                )
+                .expect("current dir is absolute"),
+                vec![
+                    "/bin/sh".to_string(),
+                    "-c".to_string(),
+                    "printf protocol-approved".to_string(),
+                ],
+                ExecutionMode::NonInteractive,
+            ),
+            PermissionProfileSnapshot::read_only(),
+            codex_protocol::models::SandboxPermissions::UseDefault,
+        )?;
+        kernel
+            .store()
+            .request_approval(&pending.id, "approval required")?;
+        let adapter = KernelProtocolAdapter::new(&kernel);
+        adapter.resolve_approval(ResolveApprovalRequest {
+            work_order_id: pending.id.clone(),
+            decision: ApprovalDecision::Approved,
+            reason: Some("approved in adapter test".to_string()),
+        })?;
+
+        let response = adapter.run_approved_command(WorkOrderIdRequest {
+            work_order_id: pending.id,
+        })?;
+
+        assert_eq!(
+            response
+                .runtime
+                .as_ref()
+                .map(|runtime| runtime.stdout.as_str()),
+            Some("protocol-approved")
+        );
         Ok(())
     }
 }
