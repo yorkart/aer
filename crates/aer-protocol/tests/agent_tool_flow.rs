@@ -59,11 +59,13 @@ fn spawn_request_json(
     })
 }
 
-fn session_snapshot(agent: &MockAgentSession) -> SessionDiffSnapshot {
+fn session_snapshot(
+    agent: &MockAgentSession,
+) -> Result<SessionDiffSnapshot, Box<dyn std::error::Error>> {
     agent
         .diff_ledger()
         .session_snapshot(&DiffSessionId::from("agent-session-1"))
-        .expect("session diff snapshot exists")
+        .ok_or_else(|| "session diff snapshot exists".into())
 }
 
 #[test]
@@ -102,9 +104,11 @@ fn mock_agent_routes_apply_patch_and_records_session_diff() -> Result<(), Box<dy
     let turn_2_result: ApplyPatchToolResponse = serde_json::from_value(turn_2[0].clone())?;
     assert!(turn_2_result.turn_diff.contains("+beta"));
 
-    let snapshot = session_snapshot(&agent);
+    let snapshot = session_snapshot(&agent)?;
     assert_eq!(snapshot.turns.len(), 2);
-    let net_diff = snapshot.net_diff.expect("session net diff exists");
+    let net_diff = snapshot
+        .net_diff
+        .ok_or_else(|| "session net diff exists".to_string())?;
     assert!(net_diff.contains("+alpha"));
     assert!(net_diff.contains("+beta"));
     Ok(())
