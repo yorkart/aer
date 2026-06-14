@@ -12,6 +12,7 @@ use aer_execution_orchestrator::RuntimeExecution;
 use aer_work_order::CommandRequest;
 use aer_work_order::WorkOrder;
 use aer_work_order::WorkOrderId;
+use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_pty::DEFAULT_OUTPUT_BYTES_CAP;
 use codex_utils_pty::ProcessHandle;
 pub use codex_utils_pty::ProcessSignal;
@@ -497,6 +498,7 @@ impl ManagedProcessRecord {
             id: self.id.clone(),
             work_order_id: self.work_order_id.clone(),
             argv: self.command.argv.clone(),
+            cwd: self.command.cwd.clone(),
             mode: self.mode,
             status: self.status,
             exit_code: self.exit_code,
@@ -556,6 +558,7 @@ pub struct ManagedProcessSnapshot {
     pub id: ProcessId,
     pub work_order_id: WorkOrderId,
     pub argv: Vec<String>,
+    pub cwd: AbsolutePathBuf,
     pub mode: ManagedProcessMode,
     pub status: ManagedProcessStatus,
     pub exit_code: Option<i32>,

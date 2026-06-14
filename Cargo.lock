@@ -82,6 +82,7 @@ dependencies = [
  "codex-execpolicy",
  "codex-permission-profile",
  "codex-utils-absolute-path",
+ "serde",
  "thiserror 2.0.18",
 ]
 

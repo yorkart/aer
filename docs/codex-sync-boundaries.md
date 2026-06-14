@@ -99,14 +99,16 @@ PermissionProfileSnapshot {
 - `crates/agent-execution-kernel`: small facade crate that re-exports the
   current AER-owned API and the permission profile surface. Its `Kernel` type is
   the agent-facing composition layer for local execution, background/PTY process
-  control, and work-order/event reads. Keep policy, process, and copied Codex
-  implementation details in their own crates; the facade should stay thin.
+  control, running background terminal listing, and work-order/event reads. Keep
+  policy, process, and copied Codex implementation details in their own crates;
+  the facade should stay thin.
 
 ## AER-Owned Crates To Add Next
 
 - `aer-process-runtime` richer lifecycle support: continue adapting
-  `codex-rs/core/src/unified_exec` concepts for background process persistence
-  beyond the current `Kernel` facade controls.
+  `codex-rs/core/src/unified_exec` concepts for durable process metadata if the
+  kernel later needs restart-aware inspection. Do not pretend OS process handles
+  can be restored after kernel restart.
 - `aer-protocol`: thin public API exposed to Agent layers.
 
 ## Do Not Copy Into Kernel

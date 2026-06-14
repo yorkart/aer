@@ -25,8 +25,10 @@ use aer_process_runtime::LocalProcessRuntimeConfig;
 use aer_process_runtime::LocalProcessRuntimeError;
 use aer_process_runtime::ManagedProcessEvent;
 use aer_process_runtime::ManagedProcessEventPayload;
+use aer_process_runtime::ManagedProcessMode;
 use aer_process_runtime::ManagedProcessOutput;
 use aer_process_runtime::ManagedProcessSnapshot;
+use aer_process_runtime::ManagedProcessStatus;
 use aer_process_runtime::SpawnBackgroundOptions;
 use aer_process_runtime::TerminalSize;
 use aer_work_order::CommandRequest;
@@ -36,6 +38,9 @@ use aer_work_order::WorkOrder;
 use aer_work_order::WorkOrderError;
 use codex_execpolicy::Policy;
 use codex_protocol::models::SandboxPermissions;
+use codex_utils_absolute_path::AbsolutePathBuf;
+use serde::Deserialize;
+use serde::Serialize;
 use thiserror::Error;
 
 #[derive(Debug, Clone)]
@@ -166,6 +171,16 @@ impl Kernel {
         Ok(self.process_manager.list()?)
     }
 
+    pub fn list_background_terminals(&self) -> Result<Vec<BackgroundTerminalInfo>, KernelError> {
+        Ok(self
+            .process_manager
+            .list()?
+            .into_iter()
+            .filter(|process| process.status == ManagedProcessStatus::Running)
+            .map(BackgroundTerminalInfo::from)
+            .collect())
+    }
+
     pub fn get_process(&self, id: &ProcessId) -> Result<ManagedProcessSnapshot, KernelError> {
         Ok(self.process_manager.get(id)?)
     }
@@ -259,6 +274,29 @@ pub struct BackgroundSpawnSubmission {
     pub process: Option<ManagedProcessSnapshot>,
 }
 
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BackgroundTerminalInfo {
+    pub process_id: ProcessId,
+    pub work_order_id: WorkOrderId,
+    pub argv: Vec<String>,
+    pub cwd: AbsolutePathBuf,
+    pub mode: ManagedProcessMode,
+    pub status: ManagedProcessStatus,
+}
+
+impl From<ManagedProcessSnapshot> for BackgroundTerminalInfo {
+    fn from(snapshot: ManagedProcessSnapshot) -> Self {
+        Self {
+            process_id: snapshot.id,
+            work_order_id: snapshot.work_order_id,
+            argv: snapshot.argv,
+            cwd: snapshot.cwd,
+            mode: snapshot.mode,
+            status: snapshot.status,
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum KernelError {
     #[error(transparent)]
@@ -303,6 +341,7 @@ pub mod prelude {
 
     pub use crate::BackgroundSpawnRequest;
     pub use crate::BackgroundSpawnSubmission;
+    pub use crate::BackgroundTerminalInfo;
     pub use crate::Kernel;
     pub use crate::KernelConfig;
     pub use crate::KernelError;
@@ -479,6 +518,30 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn kernel_lists_running_background_terminals() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        assert!(kernel.list_background_terminals()?.is_empty());
+        let submission = kernel.spawn_process(
+            BackgroundSpawnRequest::new(
+                command(&["/bin/cat"], ExecutionMode::Interactive)?,
+                PermissionProfileSnapshot::read_only(),
+            )
+            .with_approval_mode(ApprovalMode::Never),
+        )?;
+        let process = submission.process.expect("process starts");
+
+        let terminals = kernel.list_background_terminals()?;
+        assert_eq!(terminals.len(), 1);
+        assert_eq!(terminals[0].process_id, process.id);
+        assert_eq!(terminals[0].work_order_id, submission.work_order.id);
+        assert_eq!(terminals[0].argv, ["/bin/cat"]);
+
+        kernel.terminate_process(&process.id)?;
+        assert!(kernel.list_background_terminals()?.is_empty());
         Ok(())
     }
 }
