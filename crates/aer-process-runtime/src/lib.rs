@@ -13,6 +13,7 @@ use aer_work_order::CommandRequest;
 use aer_work_order::PermissionProfileSnapshot;
 use aer_work_order::WorkOrder;
 use aer_work_order::WorkOrderId;
+use codex_network_proxy::NetworkProxy;
 use codex_protocol::config_types::WindowsSandboxLevel;
 use codex_protocol::models::SandboxPermissions;
 use codex_sandboxing::SandboxCommand;
@@ -80,11 +81,26 @@ impl Default for LocalProcessSandboxConfig {
 #[derive(Debug, Clone, Default)]
 pub struct LocalProcessRuntime {
     config: LocalProcessRuntimeConfig,
+    network_proxy: Option<Arc<NetworkProxy>>,
 }
 
 impl LocalProcessRuntime {
     pub fn new(config: LocalProcessRuntimeConfig) -> Self {
-        Self { config }
+        Self::new_with_network_proxy(config, None)
+    }
+
+    pub fn new_with_network_proxy(
+        config: LocalProcessRuntimeConfig,
+        network_proxy: Option<Arc<NetworkProxy>>,
+    ) -> Self {
+        Self {
+            config,
+            network_proxy,
+        }
+    }
+
+    pub fn network_proxy(&self) -> Option<&Arc<NetworkProxy>> {
+        self.network_proxy.as_ref()
     }
 
     pub fn config(&self) -> &LocalProcessRuntimeConfig {
@@ -93,6 +109,7 @@ impl LocalProcessRuntime {
 
     async fn execute_async(
         config: LocalProcessRuntimeConfig,
+        network_proxy: Option<Arc<NetworkProxy>>,
         work_order: WorkOrder,
         assessment: PolicyAssessment,
         sandbox_permissions: SandboxPermissions,
@@ -103,6 +120,7 @@ impl LocalProcessRuntime {
             &work_order.permission_snapshot,
             &assessment,
             sandbox_permissions,
+            network_proxy.as_deref(),
         )?;
         let spawned = spawn_pipe_process_no_stdin(
             &launch.program,
@@ -171,6 +189,7 @@ pub type ManagedProcessEventSink = Arc<dyn Fn(ManagedProcessEvent) + Send + Sync
 #[derive(Clone)]
 pub struct LocalProcessManager {
     config: LocalProcessRuntimeConfig,
+    network_proxy: Option<Arc<NetworkProxy>>,
     state: Arc<Mutex<ProcessManagerState>>,
     runtime: Arc<tokio::runtime::Runtime>,
     event_sink: Option<ManagedProcessEventSink>,
@@ -180,6 +199,7 @@ impl fmt::Debug for LocalProcessManager {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LocalProcessManager")
             .field("config", &self.config)
+            .field("has_network_proxy", &self.network_proxy.is_some())
             .field("state", &self.state)
             .field("has_event_sink", &self.event_sink.is_some())
             .finish_non_exhaustive()
@@ -195,12 +215,21 @@ impl LocalProcessManager {
         config: LocalProcessRuntimeConfig,
         event_sink: Option<ManagedProcessEventSink>,
     ) -> Result<Self, LocalProcessRuntimeError> {
+        Self::new_with_event_sink_and_network_proxy(config, event_sink, None)
+    }
+
+    pub fn new_with_event_sink_and_network_proxy(
+        config: LocalProcessRuntimeConfig,
+        event_sink: Option<ManagedProcessEventSink>,
+        network_proxy: Option<Arc<NetworkProxy>>,
+    ) -> Result<Self, LocalProcessRuntimeError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .map_err(LocalProcessRuntimeError::CreateRuntime)?;
         Ok(Self {
             config,
+            network_proxy,
             state: Arc::new(Mutex::new(ProcessManagerState::default())),
             runtime: Arc::new(runtime),
             event_sink,
@@ -270,6 +299,7 @@ impl LocalProcessManager {
         options: SpawnBackgroundOptions,
     ) -> Result<ManagedProcessSnapshot, LocalProcessRuntimeError> {
         let config = self.config.clone();
+        let network_proxy = self.network_proxy.clone();
         let request = request.clone();
         let permission_snapshot = permission_snapshot.clone();
         let assessment = assessment.clone();
@@ -284,6 +314,7 @@ impl LocalProcessManager {
                 &permission_snapshot,
                 &assessment,
                 sandbox_permissions,
+                network_proxy.as_deref(),
             )?;
             let spawned = match options.mode {
                 ManagedProcessMode::Pipe => {
@@ -678,6 +709,7 @@ impl ExecutionRuntime for LocalProcessRuntime {
             .map_err(LocalProcessRuntimeError::CreateRuntime)?;
         runtime.block_on(Self::execute_async(
             self.config.clone(),
+            self.network_proxy.clone(),
             work_order.clone(),
             assessment.clone(),
             sandbox_permissions,
@@ -786,12 +818,13 @@ fn prepare_launch(
     permission_snapshot: &PermissionProfileSnapshot,
     assessment: &PolicyAssessment,
     sandbox_permissions: SandboxPermissions,
+    network_proxy: Option<&NetworkProxy>,
 ) -> Result<PreparedLaunch, LocalProcessRuntimeError> {
     let (program, args) = request
         .argv
         .split_first()
         .ok_or(LocalProcessRuntimeError::MissingProgram)?;
-    let raw = PreparedLaunch {
+    let mut raw = PreparedLaunch {
         program: program.clone(),
         args: args.to_vec(),
         cwd: request.cwd.clone(),
@@ -799,6 +832,9 @@ fn prepare_launch(
         arg0: None,
         sandbox: SandboxType::None,
     };
+    if let Some(network_proxy) = network_proxy {
+        network_proxy.apply_to_env(&mut raw.env);
+    }
 
     if !config.sandbox.enabled
         || sandbox_permissions.requires_escalated_permissions()
@@ -815,7 +851,7 @@ fn prepare_launch(
         network_policy,
         SandboxablePreference::Auto,
         config.sandbox.windows_sandbox_level,
-        /*has_managed_network_requirements*/ false,
+        network_proxy.is_some(),
     );
 
     if sandbox == SandboxType::None {
@@ -840,8 +876,8 @@ fn prepare_launch(
         },
         permissions: &permission_snapshot.effective,
         sandbox,
-        enforce_managed_network: false,
-        network: None,
+        enforce_managed_network: network_proxy.is_some(),
+        network: network_proxy,
         sandbox_policy_cwd: &cwd_uri,
         codex_linux_sandbox_exe: config
             .sandbox
@@ -1009,8 +1045,35 @@ mod tests {
     use aer_work_order::WorkOrderId;
     use aer_work_order::WorkOrderStatus;
     use codex_execpolicy::Policy;
+    use codex_network_proxy::ConfigReloader;
+    use codex_network_proxy::ConfigReloaderFuture;
+    use codex_network_proxy::ConfigState;
+    use codex_network_proxy::NetworkProxyConfig;
+    use codex_network_proxy::NetworkProxyConstraints;
+    use codex_network_proxy::NetworkProxyState;
+    use codex_network_proxy::PROXY_ACTIVE_ENV_KEY;
+    use codex_network_proxy::build_config_state;
     use codex_utils_absolute_path::AbsolutePathBuf;
+    use std::net::SocketAddr;
     use std::sync::Mutex;
+
+    struct StaticReloader {
+        state: ConfigState,
+    }
+
+    impl ConfigReloader for StaticReloader {
+        fn source_label(&self) -> String {
+            "test network proxy config".to_string()
+        }
+
+        fn maybe_reload(&self) -> ConfigReloaderFuture<'_, Option<ConfigState>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn reload_now(&self) -> ConfigReloaderFuture<'_, ConfigState> {
+            Box::pin(async { Ok(self.state.clone()) })
+        }
+    }
 
     fn command(argv: &[&str]) -> Result<CommandRequest, Box<dyn std::error::Error>> {
         Ok(CommandRequest::new(
@@ -1031,6 +1094,30 @@ mod tests {
         }
     }
 
+    fn test_network_proxy() -> Result<Arc<NetworkProxy>, Box<dyn std::error::Error>> {
+        let state = build_config_state(
+            serde_json::from_str::<NetworkProxyConfig>(r#"{"network":{"enabled":true}}"#)?,
+            NetworkProxyConstraints::default(),
+        )?;
+        let reloader = Arc::new(StaticReloader {
+            state: state.clone(),
+        });
+        let proxy_state = Arc::new(NetworkProxyState::with_reloader(state, reloader));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        Ok(Arc::new(
+            runtime.block_on(
+                NetworkProxy::builder()
+                    .state(proxy_state)
+                    .managed_by_codex(false)
+                    .http_addr("127.0.0.1:18080".parse::<SocketAddr>()?)
+                    .socks_addr("127.0.0.1:18081".parse::<SocketAddr>()?)
+                    .build(),
+            )?,
+        ))
+    }
+
     #[test]
     fn prepare_launch_defaults_to_raw_command() -> Result<(), Box<dyn std::error::Error>> {
         let request = command(&["/bin/echo", "raw"])?;
@@ -1040,6 +1127,7 @@ mod tests {
             &PermissionProfileSnapshot::read_only(),
             &assessment(false),
             SandboxPermissions::UseDefault,
+            None,
         )?;
 
         assert_eq!(launch.program, "/bin/echo");
@@ -1065,11 +1153,40 @@ mod tests {
             &PermissionProfileSnapshot::read_only(),
             &assessment(true),
             SandboxPermissions::UseDefault,
+            None,
         )?;
 
         assert_eq!(launch.program, "/bin/echo");
         assert_eq!(launch.args, ["bypass"]);
         assert_eq!(launch.sandbox, SandboxType::None);
+        Ok(())
+    }
+
+    #[test]
+    fn prepare_launch_applies_network_proxy_env() -> Result<(), Box<dyn std::error::Error>> {
+        let request = command(&["/bin/echo", "network"])?;
+        let proxy = test_network_proxy()?;
+        let launch = prepare_launch(
+            &LocalProcessRuntimeConfig::default(),
+            &request,
+            &PermissionProfileSnapshot::read_only(),
+            &assessment(false),
+            SandboxPermissions::UseDefault,
+            Some(proxy.as_ref()),
+        )?;
+
+        assert_eq!(
+            launch.env.get(PROXY_ACTIVE_ENV_KEY).map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            launch.env.get("HTTP_PROXY").map(String::as_str),
+            Some("http://127.0.0.1:18080")
+        );
+        assert_eq!(
+            launch.env.get("ALL_PROXY").map(String::as_str),
+            Some("socks5h://127.0.0.1:18081")
+        );
         Ok(())
     }
 
@@ -1088,6 +1205,7 @@ mod tests {
             &PermissionProfileSnapshot::read_only(),
             &assessment(false),
             SandboxPermissions::RequireEscalated,
+            None,
         )?;
 
         assert_eq!(launch.program, "/bin/echo");
@@ -1112,6 +1230,7 @@ mod tests {
             &PermissionProfileSnapshot::read_only(),
             &assessment(false),
             SandboxPermissions::UseDefault,
+            None,
         )?;
 
         assert_eq!(launch.program, "/usr/bin/sandbox-exec");

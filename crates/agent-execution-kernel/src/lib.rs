@@ -39,6 +39,7 @@ use aer_work_order::PermissionProfileSnapshot;
 use aer_work_order::WorkOrder;
 use aer_work_order::WorkOrderError;
 use codex_execpolicy::Policy;
+use codex_network_proxy::NetworkProxy;
 use codex_protocol::models::SandboxPermissions;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use serde::Deserialize;
@@ -49,6 +50,7 @@ use thiserror::Error;
 pub struct KernelConfig {
     pub policy: Policy,
     pub process: LocalProcessRuntimeConfig,
+    pub network_proxy: Option<Arc<NetworkProxy>>,
 }
 
 impl Default for KernelConfig {
@@ -56,6 +58,7 @@ impl Default for KernelConfig {
         Self {
             policy: Policy::empty(),
             process: LocalProcessRuntimeConfig::default(),
+            network_proxy: None,
         }
     }
 }
@@ -70,11 +73,15 @@ pub struct Kernel {
 impl Kernel {
     pub fn new(config: KernelConfig) -> Result<Self, KernelError> {
         let store = InMemoryWorkOrderStore::default();
-        let runtime = LocalProcessRuntime::new(config.process.clone());
+        let runtime = LocalProcessRuntime::new_with_network_proxy(
+            config.process.clone(),
+            config.network_proxy.clone(),
+        );
         let orchestrator = ExecutionOrchestrator::new(store.clone(), config.policy, runtime);
-        let process_manager = LocalProcessManager::new_with_event_sink(
+        let process_manager = LocalProcessManager::new_with_event_sink_and_network_proxy(
             config.process,
             Some(process_event_sink(store.clone())),
+            config.network_proxy,
         )?;
         Ok(Self {
             store,
@@ -612,6 +619,7 @@ mod tests {
         let kernel = Kernel::new(KernelConfig {
             policy: parser.build(),
             process: LocalProcessRuntimeConfig::default(),
+            network_proxy: None,
         })?;
         let submission = kernel.exec_command(ExecutionRequest {
             command: command(&["/bin/echo", "approval"], ExecutionMode::NonInteractive)?,
@@ -657,6 +665,7 @@ mod tests {
         let kernel = Kernel::new(KernelConfig {
             policy: parser.build(),
             process: LocalProcessRuntimeConfig::default(),
+            network_proxy: None,
         })?;
         let submission = kernel.exec_command(ExecutionRequest {
             command: command(
@@ -696,6 +705,7 @@ mod tests {
         let kernel = Kernel::new(KernelConfig {
             policy: parser.build(),
             process: LocalProcessRuntimeConfig::default(),
+            network_proxy: None,
         })?;
         let submission = kernel.spawn_process(
             BackgroundSpawnRequest::new(
