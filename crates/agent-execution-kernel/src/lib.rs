@@ -38,6 +38,7 @@ use aer_work_order::InMemoryWorkOrderStore;
 use aer_work_order::PermissionProfileSnapshot;
 use aer_work_order::WorkOrder;
 use aer_work_order::WorkOrderError;
+use aer_work_order::WorkOrderStoreSnapshot;
 use codex_execpolicy::Policy;
 use codex_network_proxy::NetworkProxy;
 use codex_protocol::models::SandboxPermissions;
@@ -214,6 +215,17 @@ impl Kernel {
 
     pub fn work_order_events(&self, id: &WorkOrderId) -> Result<Vec<KernelEvent>, KernelError> {
         Ok(self.store.events(id)?)
+    }
+
+    pub fn work_order_store_snapshot(&self) -> Result<WorkOrderStoreSnapshot, KernelError> {
+        Ok(self.store.snapshot()?)
+    }
+
+    pub fn replace_work_order_store_snapshot(
+        &self,
+        snapshot: WorkOrderStoreSnapshot,
+    ) -> Result<(), KernelError> {
+        Ok(self.store.replace_with_snapshot(snapshot)?)
     }
 
     pub fn approval_records(&self, id: &WorkOrderId) -> Result<Vec<ApprovalRecord>, KernelError> {
@@ -399,7 +411,9 @@ pub mod prelude {
     pub use aer_work_order::InMemoryWorkOrderStore;
     pub use aer_work_order::PermissionProfileSnapshot;
     pub use aer_work_order::WorkOrder;
+    pub use aer_work_order::WorkOrderAuditTrail;
     pub use aer_work_order::WorkOrderStatus;
+    pub use aer_work_order::WorkOrderStoreSnapshot;
     pub use codex_protocol::models::SandboxPermissions;
 
     pub use crate::BackgroundSpawnRequest;
@@ -691,6 +705,34 @@ mod tests {
                 .as_ref()
                 .map(|runtime| runtime.stdout.as_str()),
             Some("approved-run\n")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn kernel_exports_and_replaces_work_order_store_snapshot() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        let submission = kernel.exec_command(ExecutionRequest {
+            command: command(
+                &["/bin/sh", "-c", "printf snapshot-facade"],
+                ExecutionMode::NonInteractive,
+            )?,
+            permission_snapshot: PermissionProfileSnapshot::read_only(),
+            approval_mode: ApprovalMode::Never,
+            sandbox_permissions: SandboxPermissions::UseDefault,
+        })?;
+        let snapshot = kernel.work_order_store_snapshot()?;
+
+        let restored = Kernel::default_local()?;
+        restored.replace_work_order_store_snapshot(snapshot)?;
+
+        let work_order = restored.get_work_order(&submission.work_order.id)?;
+        let events = restored.work_order_events(&submission.work_order.id)?;
+        assert_eq!(work_order.status, WorkOrderStatus::Completed);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
         );
         Ok(())
     }

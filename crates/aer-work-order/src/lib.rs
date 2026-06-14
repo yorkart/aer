@@ -123,6 +123,18 @@ pub struct ApprovalRecord {
     pub created_at_ms: u128,
 }
 
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkOrderAuditTrail {
+    pub work_order: WorkOrder,
+    pub events: Vec<KernelEvent>,
+    pub approvals: Vec<ApprovalRecord>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct WorkOrderStoreSnapshot {
+    pub work_orders: Vec<WorkOrderAuditTrail>,
+}
+
 #[derive(Debug, Error)]
 pub enum WorkOrderError {
     #[error("work order not found: {0}")]
@@ -138,6 +150,8 @@ pub enum WorkOrderError {
     StorePoisoned,
     #[error("command request argv cannot be empty")]
     EmptyCommand,
+    #[error("invalid work-order store snapshot: {0}")]
+    InvalidSnapshot(String),
 }
 
 #[derive(Debug, Default)]
@@ -155,6 +169,12 @@ pub struct InMemoryWorkOrderStore {
 }
 
 impl InMemoryWorkOrderStore {
+    pub fn from_snapshot(snapshot: WorkOrderStoreSnapshot) -> Result<Self, WorkOrderError> {
+        let store = Self::default();
+        store.replace_with_snapshot(snapshot)?;
+        Ok(store)
+    }
+
     pub fn create(
         &self,
         request: CommandRequest,
@@ -233,6 +253,98 @@ impl InMemoryWorkOrderStore {
             return Err(WorkOrderError::NotFound(id.0.clone()));
         }
         Ok(state.events.get(&id.0).cloned().unwrap_or_default())
+    }
+
+    pub fn snapshot(&self) -> Result<WorkOrderStoreSnapshot, WorkOrderError> {
+        let state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        Ok(WorkOrderStoreSnapshot {
+            work_orders: state
+                .work_orders
+                .values()
+                .cloned()
+                .map(|work_order| {
+                    let key = work_order.id.0.clone();
+                    WorkOrderAuditTrail {
+                        work_order,
+                        events: state.events.get(&key).cloned().unwrap_or_default(),
+                        approvals: state.approvals.get(&key).cloned().unwrap_or_default(),
+                    }
+                })
+                .collect(),
+        })
+    }
+
+    pub fn replace_with_snapshot(
+        &self,
+        snapshot: WorkOrderStoreSnapshot,
+    ) -> Result<(), WorkOrderError> {
+        let mut next_work_order = 0;
+        let mut next_event = 0;
+        let mut work_orders = BTreeMap::new();
+        let mut events = BTreeMap::new();
+        let mut approvals = BTreeMap::new();
+
+        for trail in snapshot.work_orders {
+            let id = trail.work_order.id.clone();
+            let key = id.0.clone();
+            if trail
+                .events
+                .iter()
+                .any(|event| event.work_order_id.as_ref() != Some(&id))
+            {
+                return Err(WorkOrderError::InvalidSnapshot(format!(
+                    "event work_order_id mismatch for {}",
+                    id.0
+                )));
+            }
+            if trail
+                .approvals
+                .iter()
+                .any(|approval| approval.work_order_id != id)
+            {
+                return Err(WorkOrderError::InvalidSnapshot(format!(
+                    "approval work_order_id mismatch for {}",
+                    id.0
+                )));
+            }
+
+            if let Some(sequence) = parse_prefixed_u64(&key, "wo-") {
+                next_work_order = next_work_order.max(sequence);
+            }
+            next_event = next_event.max(
+                trail
+                    .events
+                    .iter()
+                    .map(|event| event.sequence)
+                    .max()
+                    .unwrap_or_default(),
+            );
+
+            if work_orders.insert(key.clone(), trail.work_order).is_some() {
+                return Err(WorkOrderError::InvalidSnapshot(format!(
+                    "duplicate work order id {}",
+                    id.0
+                )));
+            }
+            events.insert(key.clone(), trail.events);
+            approvals.insert(key, trail.approvals);
+        }
+
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| WorkOrderError::StorePoisoned)?;
+        *state = StoreState {
+            next_work_order,
+            next_event,
+            work_orders,
+            events,
+            approvals,
+        };
+        Ok(())
     }
 
     pub fn approval_records(
@@ -545,6 +657,10 @@ impl InMemoryWorkOrderStore {
     }
 }
 
+fn parse_prefixed_u64(value: &str, prefix: &str) -> Option<u64> {
+    value.strip_prefix(prefix)?.parse().ok()
+}
+
 fn validate_transition(from: WorkOrderStatus, to: WorkOrderStatus) -> Result<(), WorkOrderError> {
     if from.is_terminal() {
         return Err(WorkOrderError::Terminal(from));
@@ -683,6 +799,48 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event.payload, KernelEventPayload::End { .. }))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn snapshot_round_trips_work_orders_events_and_approvals()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let store = InMemoryWorkOrderStore::default();
+        let work_order = store.create(request()?, PermissionProfileSnapshot::read_only())?;
+        store.request_approval(&work_order.id, "needs approval")?;
+        store.resolve_approval(
+            &work_order.id,
+            ApprovalDecision::Approved,
+            Some("approved".to_string()),
+        )?;
+
+        let restored = InMemoryWorkOrderStore::from_snapshot(store.snapshot()?)?;
+
+        assert_eq!(
+            restored.get(&work_order.id)?.status,
+            WorkOrderStatus::Approved
+        );
+        assert_eq!(restored.events(&work_order.id)?.len(), 3);
+        assert_eq!(restored.approval_records(&work_order.id)?.len(), 1);
+
+        let next = restored.create(request()?, PermissionProfileSnapshot::read_only())?;
+        assert_eq!(next.id, WorkOrderId("wo-2".to_string()));
+        Ok(())
+    }
+
+    #[test]
+    fn restore_rejects_mismatched_event_owner() -> Result<(), Box<dyn std::error::Error>> {
+        let store = InMemoryWorkOrderStore::default();
+        let work_order = store.create(request()?, PermissionProfileSnapshot::read_only())?;
+        let mut snapshot = store.snapshot()?;
+        snapshot.work_orders[0].events[0].work_order_id = Some(WorkOrderId("wo-other".to_string()));
+
+        let error = InMemoryWorkOrderStore::from_snapshot(snapshot).unwrap_err();
+
+        assert!(error.to_string().contains(&format!(
+            "event work_order_id mismatch for {}",
+            work_order.id.0
+        )));
         Ok(())
     }
 

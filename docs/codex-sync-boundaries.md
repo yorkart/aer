@@ -98,8 +98,9 @@ PermissionProfileSnapshot {
   management with list/read/write/interrupt/terminate operations, PTY
   spawn/resize, and optional managed-process event sinks for output deltas and
   exit state.
-- `crates/aer-work-order`: immutable request snapshots, status machine, audit events,
-  approval records, process records, output delta events, and terminal results.
+- `crates/aer-work-order`: immutable request snapshots, status machine, audit
+  events, approval records, process records, output delta events, terminal
+  results, and serializable store snapshots for audit/state persistence.
 - `crates/agent-execution-kernel`: small facade crate that re-exports the
   current AER-owned API and the permission profile surface. Its `Kernel` type is
   the agent-facing composition layer for local execution, background/PTY process
@@ -111,8 +112,9 @@ PermissionProfileSnapshot {
 
 - `aer-process-runtime` richer lifecycle support: continue adapting
   `codex-rs/core/src/unified_exec` concepts for durable process metadata if the
-  kernel later needs restart-aware inspection. Do not pretend OS process handles
-  can be restored after kernel restart.
+  kernel later needs restart-aware inspection. `aer-work-order` snapshots can
+  persist request/audit state, but do not pretend OS process handles can be
+  restored after kernel restart.
 - `aer-protocol` request/response expansion as Agent-layer needs become
   concrete.
 

@@ -16,6 +16,7 @@ pub use aer_work_order::ApprovalRecord;
 pub use aer_work_order::CommandRequest;
 pub use aer_work_order::PermissionProfileSnapshot;
 pub use aer_work_order::WorkOrder;
+pub use aer_work_order::WorkOrderStoreSnapshot;
 use agent_execution_kernel::BackgroundSpawnRequest;
 use agent_execution_kernel::BackgroundSpawnSubmission;
 pub use agent_execution_kernel::BackgroundTerminalInfo;
@@ -245,6 +246,16 @@ pub struct WorkOrderEventsResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkOrderStoreSnapshotRequest {
+    pub snapshot: WorkOrderStoreSnapshot,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkOrderStoreSnapshotResponse {
+    pub snapshot: WorkOrderStoreSnapshot,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApprovalRecordsResponse {
     pub records: Vec<ApprovalRecord>,
 }
@@ -409,6 +420,21 @@ impl<'a> KernelProtocolAdapter<'a> {
         })
     }
 
+    pub fn work_order_store_snapshot(&self) -> Result<WorkOrderStoreSnapshotResponse, KernelError> {
+        Ok(WorkOrderStoreSnapshotResponse {
+            snapshot: self.kernel.work_order_store_snapshot()?,
+        })
+    }
+
+    pub fn replace_work_order_store_snapshot(
+        &self,
+        request: WorkOrderStoreSnapshotRequest,
+    ) -> Result<AckResponse, KernelError> {
+        self.kernel
+            .replace_work_order_store_snapshot(request.snapshot)?;
+        Ok(AckResponse::OK)
+    }
+
     pub fn approval_records(
         &self,
         request: WorkOrderIdRequest,
@@ -514,6 +540,22 @@ mod tests {
     }
 
     #[test]
+    fn store_snapshot_response_round_trips_through_json() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let store = aer_work_order::InMemoryWorkOrderStore::default();
+        store.create(command(), PermissionProfileSnapshot::read_only())?;
+        let response = WorkOrderStoreSnapshotResponse {
+            snapshot: store.snapshot()?,
+        };
+
+        let encoded = serde_json::to_string(&response)?;
+        let decoded: WorkOrderStoreSnapshotResponse = serde_json::from_str(&encoded)?;
+
+        assert_eq!(decoded.snapshot.work_orders.len(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn adapter_executes_command_request() -> Result<(), KernelError> {
         let kernel = Kernel::default_local()?;
         let adapter = KernelProtocolAdapter::new(&kernel);
@@ -582,6 +624,31 @@ mod tests {
         assert_eq!(snapshot.work_orders[0].id, created.work_order.id);
         assert!(snapshot.processes.is_empty());
         assert!(snapshot.background_terminals.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn adapter_exports_and_replaces_store_snapshot() -> Result<(), KernelError> {
+        let kernel = Kernel::default_local()?;
+        let adapter = KernelProtocolAdapter::new(&kernel);
+        let mut request =
+            ExecCommandRequest::new(command(), PermissionProfileSnapshot::read_only());
+        request.approval_mode = ApprovalMode::Never;
+        let created = adapter.exec_command(request)?;
+
+        let exported = adapter.work_order_store_snapshot()?;
+        let restored = Kernel::default_local()?;
+        let restored_adapter = KernelProtocolAdapter::new(&restored);
+        let ack =
+            restored_adapter.replace_work_order_store_snapshot(WorkOrderStoreSnapshotRequest {
+                snapshot: exported.snapshot,
+            })?;
+        let fetched = restored_adapter.get_work_order(WorkOrderIdRequest {
+            work_order_id: created.work_order.id.clone(),
+        })?;
+
+        assert_eq!(ack, AckResponse::OK);
+        assert_eq!(fetched.work_order.id, created.work_order.id);
         Ok(())
     }
 
