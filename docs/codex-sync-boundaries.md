@@ -1,7 +1,7 @@
 # Codex Sync Boundaries
 
-This repository is organized as a Codex-derived execution runtime. Code that is
-expensive or risky to reimplement should stay in small crates whose shape is
+This repository is organized as a Codex-derived transparent launcher. Code that
+is expensive or risky to reimplement should stay in small crates whose shape is
 close to upstream Codex, so future Codex updates can be reviewed with direct
 crate/file diffs.
 
@@ -118,48 +118,35 @@ PermissionProfileSnapshot {
 
 ## AER-Owned Crates
 
+- `crates/aer-cli`: the `aer` command. `aer exec` is a transparent launcher that
+  evaluates policy, assembles sandboxed launch arguments from the selected
+  permission profile, inherits stdio, and returns the child exit status.
+  `aer file` provides basic local filesystem operations guarded by the same
+  permission-profile filesystem policy.
 - `crates/aer-diff-tracker`: turn/session diff aggregation. The turn-level
   tracker is extracted from Codex `core/src/turn_diff_tracker.rs` and adapted to
   AER-owned `FileDeltaSet` inputs, while the session ledger is AER-owned glue for
   grouping multiple turns under one session. It also accepts
   `codex-apply-patch` committed deltas via conversion.
-- `crates/aer-events`: stable execution-runtime event payloads that are not tied
-  to any Codex UI/session protocol.
 - `crates/aer-exec-policy`: AER assessment adapter over copied
   `codex-execpolicy` and `codex-shell-command`, keeping Codex config/session
-  logic out of the runtime API.
-- `crates/aer-execution-orchestrator`: minimal execution orchestration that
-  routes policy outcomes to denied, awaiting-approval, or runtime execution.
-- `crates/aer-protocol`: serializable public DTOs for Agent-facing execution
-  APIs. Keep it as a thin wire/API contract over runtime types; execution logic
-  belongs in `agent-execution-runtime` and lower runtime crates. Its adapter
-  methods should stay mechanical DTO-to-runtime mappings.
-- `crates/aer-process-runtime`: local process runtime adapter over copied
-  `codex-utils-pty`, currently covering non-interactive pipe execution, exit
-  status, timeout, capped stdout/stderr collection, and managed pipe process
-  management with list/read/write/interrupt/terminate operations, PTY
-  spawn/resize, and optional managed-process event sinks for output deltas and
-  exit state.
-- `crates/aer-execution`: immutable request snapshots, status machine, audit
-  events, approval records, event-derived process audit records, output delta
-  events, terminal results, and serializable store snapshots for audit/state
-  persistence.
-- `crates/agent-execution-runtime`: small facade crate that re-exports the
-  current AER-owned API and the permission profile surface. Its
-  `AgentExecutionRuntime` type is the agent-facing composition layer for local
-  execution, managed/PTY process control, running terminal
-  listing, and execution/event reads. Keep policy, process, and copied Codex
-  implementation details in their own crates; the facade should stay thin.
+  logic out of the CLI.
 
-## AER-Owned Crates To Add Next
+## Removed Runtime Crates
 
-- `aer-process-runtime` richer lifecycle support: continue adapting
-  `codex-rs/core/src/unified_exec` concepts for durable process metadata if the
-  runtime later needs restart-aware inspection. `aer-execution` snapshots can
-  persist request/audit state, but do not pretend OS process handles can be
-  restored after runtime restart.
-- `aer-protocol` request/response expansion as Agent-layer needs become
-  concrete.
+The former approval/runtime lifecycle stack was removed after AER was narrowed
+to a transparent CLI launcher:
+
+- `crates/agent-execution-runtime`
+- `crates/aer-events`
+- `crates/aer-execution`
+- `crates/aer-execution-orchestrator`
+- `crates/aer-process-runtime`
+- `crates/aer-protocol`
+
+Do not reintroduce these concepts into the main path unless the project makes a
+new explicit decision to support durable execution state or managed process
+lifecycle APIs again.
 
 ## Do Not Copy Into Runtime
 

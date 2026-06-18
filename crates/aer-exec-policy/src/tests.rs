@@ -63,7 +63,7 @@ fn prompt_rule_has_human_reason() -> Result<(), codex_execpolicy::Error> {
     assert_eq!(assessment.decision, PolicyAssessmentDecision::Prompt);
     assert_eq!(
         assessment.reason.as_deref(),
-        Some("`git push` requires approval by policy")
+        Some("`git push` requires escalation by policy")
     );
     Ok(())
 }

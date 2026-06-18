@@ -1,15 +1,14 @@
 # AGENTS.md
 
 This repository is Agent Execution Runtime (AER), a Rust workspace for building
-an agent-facing execution runtime from Codex-derived components.
+an agent-facing transparent command launcher from Codex-derived components.
 
 ## Repository Layout
 
-- `crates/agent-execution-runtime`: public facade for direct embedding by an
-  agent runtime. Keep this layer thin and focused on composition.
-- `crates/aer-*`: AER-owned crates. These contain execution state, orchestration,
-  protocol DTOs, process runtime adapters, event types, policy adapters, and
-  session/turn diff tracking.
+- `crates/aer-cli`: the `aer` command. It exposes `aer exec` as a transparent
+  launcher and `aer file` for basic filesystem operations.
+- `crates/aer-*`: AER-owned crates. These contain CLI behavior, policy adapters,
+  and optional session/turn diff tracking.
 - `crates/codex-*`: Codex-derived crates. Keep these close to upstream shape so
   future Codex updates can be synchronized with small diffs.
 - `crates/permission-profile`: extracted Codex permission profile surface. This
@@ -22,18 +21,20 @@ editing copied Codex crates.
 
 ## Boundary Rules
 
-- Prefer adding AER-specific behavior in `aer-*` crates or
-  `agent-execution-runtime`, not inside copied `codex-*` crates.
+- Prefer adding AER-specific behavior in `aer-*` crates, not inside copied
+  `codex-*` crates.
 - When a `codex-*` crate must change, keep the patch narrow and upstream-shaped.
   Avoid renaming upstream concepts inside copied code unless the surrounding
   crate is already an AER shim.
 - Do not introduce Codex product-layer concerns into AER: model providers, TUI,
   prompts, skills, plugin marketplace, and backend clients belong above this
   runtime.
-- User-facing runtime concepts should prefer `Execution`, process handles,
-  session ids, and turn ids. Do not reintroduce `WorkOrder` naming.
-- Keep `aer-protocol` as DTO and adapter glue. Business logic belongs in
-  `agent-execution-runtime` or lower runtime crates.
+- `aer exec` should stay a transparent launcher: AER may evaluate policy and
+  assemble sandboxed launch arguments before spawn, but successfully started
+  commands should keep inherited stdin/stdout/stderr and return the child exit
+  status.
+- Do not reintroduce approval state machines, execution stores, or protocol
+  adapters into the main CLI path.
 
 ## Development Commands
 
@@ -52,14 +53,13 @@ If `just` is unavailable, use the corresponding Cargo commands from the
 
 ## Testing Guidance
 
-- For narrow Rust changes, run the affected crate tests plus any directly
-  dependent facade/protocol tests.
-- For runtime or cross-crate changes, prefer:
-  `cargo test -p aer-events -p aer-execution -p aer-execution-orchestrator -p aer-process-runtime -p agent-execution-runtime -p aer-protocol`
+- For narrow Rust changes, run the affected crate tests.
+- For CLI or policy changes, prefer:
+  `cargo test -p aer-cli -p aer-exec-policy`
 - For submission-quality changes, run `just quality`.
-- Keep mock-agent integration tests aligned with realistic tool-call flow:
-  command execution, approvals, managed processes, file patch application,
-  session ids, turn ids, and diff aggregation.
+- Keep CLI smoke tests aligned with realistic tool-call flow: transparent
+  command execution, policy escalation, sandbox/profile behavior, and file
+  operations.
 
 ## Editing Guidance
 
@@ -86,7 +86,6 @@ If `just` is unavailable, use the corresponding Cargo commands from the
 
 - Update `docs/codex-sync-boundaries.md` when crate ownership or sync strategy
   changes.
-- Update `docs/agent-execution-runtime-user-guide.zh.md` when public runtime
-  usage changes.
+- Update `docs/codex-sync-boundaries.md` when public runtime usage changes.
 - Keep internal concepts out of user docs unless they are necessary for
   advanced integration, persistence, or debugging.

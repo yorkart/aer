@@ -135,10 +135,10 @@ fn derive_prompt_reason(command_args: &[String], evaluation: &Evaluation) -> Opt
 
     match most_specific_prompt {
         Some((_matched_prefix_len, Some(justification))) => {
-            Some(format!("`{command}` requires approval: {justification}"))
+            Some(format!("`{command}` requires escalation: {justification}"))
         }
         Some((_matched_prefix_len, None)) => {
-            Some(format!("`{command}` requires approval by policy"))
+            Some(format!("`{command}` requires escalation by policy"))
         }
         None => None,
     }

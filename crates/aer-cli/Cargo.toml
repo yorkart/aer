@@ -1,0 +1,31 @@
+[package]
+name = "aer-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Transparent AER command launcher CLI."
+
+[[bin]]
+name = "aer"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+aer-exec-policy = { workspace = true }
+codex-execpolicy = { workspace = true }
+codex-install-context = { workspace = true }
+codex-protocol = { workspace = true }
+codex-sandboxing = { workspace = true }
+codex-utils-absolute-path = { workspace = true }
+codex-utils-path-uri = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+toml = { workspace = true }
+which = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

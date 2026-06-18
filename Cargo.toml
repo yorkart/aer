@@ -1,13 +1,8 @@
 [workspace]
 members = [
-    "crates/aer-events",
+    "crates/aer-cli",
     "crates/aer-diff-tracker",
-    "crates/aer-execution-orchestrator",
     "crates/aer-exec-policy",
-    "crates/aer-protocol",
-    "crates/aer-process-runtime",
-    "crates/aer-execution",
-    "crates/agent-execution-runtime",
     "crates/codex-execpolicy",
     "crates/codex-apply-patch",
     "crates/codex-exec-server",
@@ -36,14 +31,8 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-aer-events = { path = "crates/aer-events" }
 aer-diff-tracker = { path = "crates/aer-diff-tracker" }
-aer-execution-orchestrator = { path = "crates/aer-execution-orchestrator" }
 aer-exec-policy = { path = "crates/aer-exec-policy" }
-aer-protocol = { path = "crates/aer-protocol" }
-aer-process-runtime = { path = "crates/aer-process-runtime" }
-aer-execution = { path = "crates/aer-execution" }
-agent-execution-runtime = { path = "crates/agent-execution-runtime" }
 anyhow = "1"
 assert_cmd = "2"
 assert_matches = "1.5.0"
@@ -102,6 +91,7 @@ strum_macros = "0.28.0"
 tempfile = "3.23.0"
 thiserror = "2.0.17"
 time = "0.3.47"
+toml = "0.8"
 tokio = "1"
 tracing = "0.1.44"
 tracing-appender = "0.2.3"
