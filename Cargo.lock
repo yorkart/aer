@@ -25,9 +25,12 @@ dependencies = [
  "codex-sandboxing",
  "codex-utils-absolute-path",
  "codex-utils-path-uri",
+ "codex-utils-pty",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "toml",
  "which",
 ]

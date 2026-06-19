@@ -23,6 +23,7 @@ use crate::cli::Command as CliCommand;
 use crate::cli::ExecArgs;
 use crate::file::run_file;
 use crate::profile::load_permission_profile;
+use crate::pty::spawn_pty;
 use crate::rules::load_policy_from_dir;
 
 const EXIT_NEEDS_ESCALATION: u8 = 77;
@@ -74,15 +75,20 @@ fn run_exec(args: ExecArgs) -> Result<u8> {
         &permission_profile,
         assessment.bypass_sandbox,
     )?;
-    spawn_transparent(launch)
+    if args.pty {
+        spawn_pty(launch)
+    } else {
+        spawn_transparent(launch)
+    }
 }
 
 #[derive(Debug)]
-struct LaunchPlan {
-    program: String,
-    args: Vec<String>,
-    cwd: AbsolutePathBuf,
-    env: HashMap<String, String>,
+pub(crate) struct LaunchPlan {
+    pub(crate) program: String,
+    pub(crate) args: Vec<String>,
+    pub(crate) cwd: AbsolutePathBuf,
+    pub(crate) env: HashMap<String, String>,
+    pub(crate) arg0: Option<String>,
 }
 
 fn prepare_launch(
@@ -100,6 +106,7 @@ fn prepare_launch(
             args: args.to_vec(),
             cwd,
             env,
+            arg0: None,
         });
     }
 
@@ -119,6 +126,7 @@ fn prepare_launch(
             args: args.to_vec(),
             cwd,
             env,
+            arg0: None,
         });
     }
 
@@ -152,6 +160,7 @@ fn prepare_launch(
         args: args.to_vec(),
         cwd: transformed.cwd,
         env: transformed.env,
+        arg0: transformed.arg0,
     })
 }
 
@@ -173,7 +182,14 @@ fn resolve_env(entries: &[String], clear_env: bool) -> Result<HashMap<String, St
 }
 
 fn spawn_transparent(launch: LaunchPlan) -> Result<u8> {
-    let status = Command::new(&launch.program)
+    let mut command = Command::new(&launch.program);
+    #[cfg(unix)]
+    if let Some(arg0) = &launch.arg0 {
+        use std::os::unix::process::CommandExt;
+        command.arg0(arg0);
+    }
+
+    let status = command
         .args(&launch.args)
         .current_dir(launch.cwd.as_path())
         .env_clear()

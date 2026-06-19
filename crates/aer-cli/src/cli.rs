@@ -38,6 +38,9 @@ pub struct ExecArgs {
     #[arg(long)]
     pub clear_env: bool,
 
+    #[arg(long)]
+    pub pty: bool,
+
     #[arg(
         value_name = "COMMAND",
         required = true,
