@@ -6,6 +6,7 @@ use clap::Subcommand;
 
 #[derive(Debug, Parser)]
 #[command(name = "aer")]
+#[command(version)]
 #[command(about = "Transparent command launcher with Codex-derived policy and sandboxing")]
 pub struct Cli {
     #[command(subcommand)]

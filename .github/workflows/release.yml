@@ -1,0 +1,195 @@
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  RUST_MIN_STACK: "8388608"
+
+jobs:
+  quality:
+    runs-on: ubuntu-24.04
+    env:
+      CODEX_HOME: ${{ runner.temp }}/codex-home
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate tag version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          crate_version="$(awk -F '"' '/^version = "/ { print $2; exit }' crates/aer-cli/Cargo.toml)"
+          if [[ -z "$crate_version" || "$GITHUB_REF_NAME" != "v$crate_version" ]]; then
+            echo "tag $GITHUB_REF_NAME does not match aer-cli version $crate_version" >&2
+            exit 1
+          fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Prepare isolated test home
+        run: mkdir -p "$CODEX_HOME"
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Check
+        run: cargo check --locked --workspace
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets --tests -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+  build:
+    needs: quality
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            asset: aer-aarch64-apple-darwin.tar.gz
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            asset: aer-x86_64-apple-darwin.tar.gz
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: aer-aarch64-unknown-linux-gnu.tar.gz
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            asset: aer-x86_64-unknown-linux-gnu.tar.gz
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            asset: aer-aarch64-pc-windows-msvc.zip
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            asset: aer-x86_64-pc-windows-msvc.zip
+    runs-on: ${{ matrix.runner }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build AER
+        run: cargo build --locked --release -p aer-cli --target ${{ matrix.target }}
+
+      - name: Build Linux sandbox helper
+        if: runner.os == 'Linux'
+        run: cargo build --locked --release -p codex-linux-sandbox --target ${{ matrix.target }}
+
+      - name: Smoke test AER
+        if: runner.os != 'Windows'
+        shell: bash
+        run: target/${{ matrix.target }}/release/aer --version
+
+      - name: Smoke test Linux sandbox helper
+        if: runner.os == 'Linux'
+        shell: bash
+        run: target/${{ matrix.target }}/release/codex-linux-sandbox --help
+
+      - name: Smoke test AER on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '& "target/${{ matrix.target }}/release/aer.exe" --version'
+
+      - name: Package Unix release
+        if: runner.os != 'Windows'
+        shell: bash
+        run: ./scripts/package-release.sh ${{ matrix.target }}
+
+      - name: Package Windows release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $target = "${{ matrix.target }}"
+          $packageName = "aer-$target"
+          $packageDir = Join-Path "dist" $packageName
+          New-Item -ItemType Directory -Path $packageDir | Out-Null
+          Copy-Item "target/$target/release/aer.exe" $packageDir
+          Copy-Item "LICENSE" $packageDir
+          Copy-Item "README.md" $packageDir
+          Compress-Archive -Path $packageDir -DestinationPath "dist/$packageName.zip"
+
+      - name: Upload release asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Add installers and checksums
+        shell: bash
+        run: |
+          cp scripts/install.sh dist/aer-installer.sh
+          cp scripts/install.ps1 dist/aer-installer.ps1
+          chmod +x dist/aer-installer.sh
+          cd dist
+          for file in aer-*; do
+            sha256sum "$file"
+          done > SHA256SUMS
+
+      - name: Preserve complete release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-${{ github.ref_name }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --verify-tag \
+              --generate-notes \
+              --title "AER $GITHUB_REF_NAME"
+          fi

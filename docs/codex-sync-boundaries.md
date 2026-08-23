@@ -132,6 +132,22 @@ PermissionProfileSnapshot {
   `codex-execpolicy` and `codex-shell-command`, keeping Codex config/session
   logic out of the CLI.
 
+## Distribution Boundary
+
+Release automation and end-user installation are AER-owned concerns. Keep them
+in `.github/workflows`, `scripts`, and AER-facing documentation rather than
+adding distribution behavior to copied `codex-*` crates.
+
+The published macOS and Windows archives contain the `aer` executable. Linux
+archives additionally contain `codex-linux-sandbox` beside `aer`, matching the
+runtime lookup in `aer-cli`. Linux installations currently rely on a compatible
+system `bwrap`; bundling bubblewrap later requires an explicit provenance,
+license, checksum, and update policy.
+
+The Windows binary is distributed as experimental until `aer-cli` wires the
+copied Windows restricted-token sandbox into its launch path. Packaging a
+Windows executable must not be presented as equivalent sandbox enforcement.
+
 ## Removed Runtime Crates
 
 The former approval/runtime lifecycle stack was removed after AER was narrowed
