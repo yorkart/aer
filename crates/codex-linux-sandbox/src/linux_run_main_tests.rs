@@ -7,9 +7,9 @@ use crate::linux_run_main::wait_for_bwrap_child;
 #[cfg(test)]
 use codex_protocol::models::PermissionProfile;
 #[cfg(test)]
-use codex_protocol::protocol::FileSystemSandboxPolicy;
+use codex_protocol::permissions::FileSystemSandboxPolicy;
 #[cfg(test)]
-use codex_protocol::protocol::NetworkSandboxPolicy;
+use codex_protocol::permissions::NetworkSandboxPolicy;
 #[cfg(test)]
 use codex_utils_absolute_path::AbsolutePathBuf;
 #[cfg(test)]

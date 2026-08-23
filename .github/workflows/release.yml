@@ -20,8 +20,6 @@ env:
 jobs:
   quality:
     runs-on: ubuntu-24.04
-    env:
-      CODEX_HOME: ${{ runner.temp }}/codex-home
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -45,7 +43,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Prepare isolated test home
-        run: mkdir -p "$CODEX_HOME"
+        shell: bash
+        run: |
+          echo "CODEX_HOME=$RUNNER_TEMP/codex-home" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/codex-home"
 
       - name: Format check
         run: cargo fmt --all -- --check

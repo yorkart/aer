@@ -27,6 +27,10 @@ ts-rs = { workspace = true, features = [
     "no-serde-warnings",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = { workspace = true }
+seccompiler = { workspace = true }
+
 [dev-dependencies]
 pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
